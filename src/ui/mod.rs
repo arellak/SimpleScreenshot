@@ -1,3 +1,4 @@
+mod about;
 mod icons;
 mod palette;
 mod panel;
@@ -29,11 +30,14 @@ pub enum Action {
     Delay,
     ChooseFolder,
     OpenFolder,
+    OpenRepository,
+    ScrollLicense(i32),
     ToggleClipboard,
     ToggleEdit,
     ToggleQuickRegion,
     ToggleTheme,
     Page(Page),
+    Back,
     Shortcut(Mode),
     ToggleModifier(u32),
     PickKey,

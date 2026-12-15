@@ -22,6 +22,8 @@ pub enum Page {
     Shortcuts,
     Stats,
     Settings,
+    About,
+    License(usize),
 }
 
 pub fn delay_label(seconds: u32) -> String {
@@ -47,19 +49,32 @@ impl Panel<'_> {
         c.start(self.settings.theme);
         let t = c.colors;
         p.clear(t.bg);
-        self.navigation(p, c);
-        let title = match self.page {
-            Page::Capture => "New capture",
-            Page::Shortcuts => "Global shortcuts",
-            Page::Settings => "Settings",
-            Page::Stats => "Statistics",
-        };
-        p.text(Rect::new(LEFT, 19., 350., 43.), title, strong(27), t.ink);
+        if !matches!(self.page, Page::License(_)) {
+            self.navigation(p, c);
+        }
+        let heading = |title| p.text(Rect::new(LEFT, 19., 350., 43.), title, strong(27), t.ink);
         match self.page {
-            Page::Capture => self.capture(p, c),
-            Page::Shortcuts => self.shortcuts(p, c),
-            Page::Stats => draw_stats(p, t, &self.settings.stats),
-            Page::Settings => self.settings(p, c),
+            Page::Capture => {
+                heading("New capture");
+                self.capture(p, c)
+            }
+            Page::Shortcuts => {
+                heading("Global shortcuts");
+                self.shortcuts(p, c)
+            }
+            Page::Stats => {
+                heading("Statistics");
+                draw_stats(p, t, &self.settings.stats)
+            }
+            Page::Settings => {
+                heading("Settings");
+                self.settings(p, c)
+            }
+            Page::About => {
+                heading("About");
+                super::about::draw(p, c)
+            }
+            Page::License(start) => super::about::license(p, c, start),
         }
         if let Some(recording) = self.recording {
             // Modal: discard all hit targets behind the scrim.
@@ -94,7 +109,7 @@ impl Panel<'_> {
             (Page::Settings, "Settings", Icon::Settings, 238.),
         ] {
             let r = Rect::new(12., y, 142., 41.);
-            let active = self.page == page;
+            let active = self.page == page || (self.page == Page::About && page == Page::Settings);
             let hover = c.add(r, Action::Page(page));
             if active || hover {
                 p.fill(r, 8., if active { t.wash } else { t.card });
@@ -327,6 +342,12 @@ impl Panel<'_> {
 
     fn settings(&self, p: &Painter, c: &mut Controls) {
         let t = c.colors;
+        let about = Rect::new(612., 23., 100., 36.);
+        let hover = c.add(about, Action::Page(Page::About));
+        p.fill(about, 8., if hover { t.raised } else { t.card });
+        p.border(about.inset(0.5), 8., 1., t.line);
+        icon(p, Icon::Info, (634., 41.), 17., t.muted);
+        p.text(Rect::new(651., 23., 56., 36.), "About", strong(13), t.ink);
         let folder = Rect::new(LEFT, 84., WIDTH, 89.);
         p.fill(folder, 12., t.card);
         p.border(folder.inset(0.5), 12., 1., t.line);

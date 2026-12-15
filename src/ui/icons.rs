@@ -15,6 +15,10 @@ pub enum Icon {
     Key,
     CaptureTab,
     Settings,
+    Info,
+    Code,
+    Document,
+    External,
     Stats,
     Power,
     Sun,
@@ -50,6 +54,34 @@ pub fn icon(p: &Painter, icon: Icon, center: Pos, size: f32, ink: u32) {
     };
 
     match icon {
+        Icon::Info => {
+            p.ring(center, 9.5 * k, 1.8 * k, ink);
+            p.dot(pt(12., 7.5), 1.2 * k, ink);
+            segment((12., 11.), (12., 16.5));
+        }
+        Icon::Code => {
+            path(&[(7., 7.), (2., 12.), (7., 17.)]);
+            path(&[(17., 7.), (22., 12.), (17., 17.)]);
+            segment((14., 4.), (10., 20.));
+        }
+        Icon::Document => {
+            path(&[
+                (4., 3.),
+                (14., 3.),
+                (20., 9.),
+                (20., 21.),
+                (4., 21.),
+                (4., 3.),
+            ]);
+            path(&[(14., 3.), (14., 9.), (20., 9.)]);
+            segment((8., 12.5), (16., 12.5));
+            segment((8., 16.), (14., 16.));
+        }
+        Icon::External => {
+            path(&[(13., 4.), (20., 4.), (20., 11.)]);
+            segment((20., 4.), (9.5, 14.5));
+            path(&[(9., 5.), (4., 5.), (4., 20.), (19., 20.), (19., 15.)]);
+        }
         Icon::CaptureTab => {
             path(&[
                 (2., 8.),

@@ -220,6 +220,8 @@ impl App {
             match action {
                 Action::Capture(mode) => return self.request_capture(mode),
                 Action::OpenFolder => shell::open_folder(&self.settings.destination()?)?,
+                Action::OpenRepository => shell::open_repository()?,
+                Action::ScrollLicense(delta) => self.page.scroll_license(delta),
                 Action::ChooseFolder => {
                     self.change_folder(self.windows.panel)?;
                 }
@@ -229,6 +231,7 @@ impl App {
                 }
                 Action::ToggleClipboard => self.preferences(|s| s.clipboard = !s.clipboard)?,
                 Action::Delay => self.choose_delay()?,
+                Action::Back => return self.command(Action::Page(self.page.parent())),
                 Action::Page(page) => {
                     self.page = page;
                     self.controls = Default::default();

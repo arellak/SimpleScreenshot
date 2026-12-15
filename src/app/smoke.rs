@@ -103,6 +103,29 @@ fn run() -> Result<()> {
         draw(panel);
     };
     click(68., 257.);
+    click(665., 41.);
+    ensure!(with_app(|app| app.page == Page::About));
+    ensure!(with_app(
+        |app| app.controls.hit((370., 211.)) == Some(Action::OpenRepository)
+    ));
+    click(369., 291.);
+    ensure!(with_app(|app| app.page == Page::License(0)));
+    click(668., 467.);
+    ensure!(with_app(
+        |app| app.page == Page::License(Page::LICENSE_STEP as usize)
+    ));
+    send(panel, WM_MOUSEWHEEL, 120 << 16, 0);
+    ensure!(with_app(
+        |app| app.page == Page::License(Page::LICENSE_STEP as usize - 3)
+    ));
+    send(panel, WM_KEYDOWN, VK_HOME.0 as usize, 0);
+    ensure!(with_app(|app| app.page == Page::License(0)));
+    send(panel, WM_KEYDOWN, VK_ESCAPE.0 as usize, 0);
+    ensure!(with_app(|app| app.page == Page::About));
+    draw(panel);
+    click(630., 41.);
+    ensure!(with_app(|app| app.page == Page::Settings));
+    println!("Settings, About, repository link target and offline license navigation OK");
     click(669., 230.);
     ensure!(
         Settings::load(&file)?.clipboard,

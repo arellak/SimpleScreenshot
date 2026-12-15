@@ -68,21 +68,17 @@ pub fn choose_folder(owner: HWND, current: Option<&Path>) -> Result<Option<PathB
 
 pub fn open_folder(path: &Path) -> Result<()> {
     fs::create_dir_all(path).with_context(|| format!("Cannot create {}", path.display()))?;
-    let status = unsafe {
-        ShellExecuteW(
-            None,
-            w!("open"),
-            &HSTRING::from(path),
-            None,
-            None,
-            SW_SHOWNORMAL,
-        )
-    };
-    ensure!(
-        status.0 as isize > 32,
-        "Explorer could not open {}",
-        path.display()
-    );
+    open(&HSTRING::from(path))
+        .with_context(|| format!("Explorer could not open {}", path.display()))
+}
+
+pub fn open_repository() -> Result<()> {
+    open(&HSTRING::from(crate::REPOSITORY)).context("Could not open the project in your browser")
+}
+
+fn open(target: &HSTRING) -> Result<()> {
+    let status = unsafe { ShellExecuteW(None, w!("open"), target, None, None, SW_SHOWNORMAL) };
+    ensure!(status.0 as isize > 32, "Windows could not open {target}");
     Ok(())
 }
 

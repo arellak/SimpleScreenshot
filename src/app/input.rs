@@ -108,6 +108,10 @@ impl App {
                 }
                 native::redraw(hwnd);
             }
+            WM_MOUSEWHEEL if hwnd == panel && matches!(self.page, Page::License(_)) => {
+                let delta = (wp.0 >> 16) as i16;
+                self.command(Action::ScrollLicense(-3 * i32::from(delta.signum())))?;
+            }
             WM_MOUSEWHEEL if hwnd == self.windows.editor => {
                 let pos = self.logical(hwnd, native::mouse(hwnd)?);
                 if let Stage::Editing(review) = &mut self.stage {
@@ -270,9 +274,7 @@ impl App {
                     native::release_mouse();
                     native::redraw(hwnd);
                 }
-                Stage::Idle if self.page != Page::Capture => {
-                    self.command(Action::Page(Page::Capture))?
-                }
+                Stage::Idle if self.page != Page::Capture => self.command(Action::Back)?,
                 Stage::Idle if self.tray_ready => native::hide(self.windows.panel),
                 _ => self.cancel(),
             }
@@ -300,6 +302,20 @@ impl App {
                 picker.nudge(dx, dy);
                 native::redraw(hwnd);
                 return Ok(());
+            }
+        }
+        if hwnd == self.windows.panel && matches!(self.page, Page::License(_)) {
+            let delta = match key {
+                VK_UP => Some(-1),
+                VK_DOWN => Some(1),
+                VK_PRIOR | VK_LEFT => Some(-Page::LICENSE_STEP),
+                VK_NEXT | VK_RIGHT => Some(Page::LICENSE_STEP),
+                VK_HOME => Some(i32::MIN),
+                VK_END => Some(i32::MAX),
+                _ => None,
+            };
+            if let Some(lines) = delta {
+                return self.command(Action::ScrollLicense(lines));
             }
         }
         if key == VK_TAB {

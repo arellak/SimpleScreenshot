@@ -1,8 +1,9 @@
 [package]
 name = "simple-screenshot"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2024"
 license = "GPL-3.0-only"
+repository = "https://github.com/arellak/SimpleScreenshot"
 description = "A local Windows screenshot tool with a small redaction and annotation editor"
 publish = false
 

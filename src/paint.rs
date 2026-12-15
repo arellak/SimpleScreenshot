@@ -69,6 +69,7 @@ impl From<Area> for Rect {
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub struct Font {
     size: u8,
+    monospace: bool,
     strong: bool,
     center: bool,
 }
@@ -85,8 +86,15 @@ impl Font {
 pub fn regular(size: u8) -> Font {
     Font {
         size,
+        monospace: false,
         strong: false,
         center: false,
+    }
+}
+pub fn monospace(size: u8) -> Font {
+    Font {
+        monospace: true,
+        ..regular(size)
     }
 }
 pub fn strong(size: u8) -> Font {
@@ -268,7 +276,11 @@ impl Painter {
                 DWRITE_FONT_WEIGHT_NORMAL
             };
             let format = self.write.CreateTextFormat(
-                w!("Segoe UI"),
+                if style.monospace {
+                    w!("Consolas")
+                } else {
+                    w!("Segoe UI")
+                },
                 None,
                 weight,
                 DWRITE_FONT_STYLE_NORMAL,

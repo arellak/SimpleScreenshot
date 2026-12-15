@@ -101,6 +101,10 @@ fn panel_navigation_keycaps_and_recorder_are_independent() -> Result<()> {
         ("statistics", Page::Stats, 1., Theme::Dark),
         ("settings", Page::Settings, 1., Theme::Dark),
         ("settings-light", Page::Settings, 1., Theme::Light),
+        ("about", Page::About, 1., Theme::Dark),
+        ("about-light", Page::About, 1.5, Theme::Light),
+        ("license", Page::License(0), 1., Theme::Dark),
+        ("license-light", Page::License(17), 1.5, Theme::Light),
     ] {
         settings.theme = theme;
         let empty = Recording::new(Mode::Window);
@@ -135,6 +139,28 @@ fn panel_navigation_keycaps_and_recorder_are_independent() -> Result<()> {
             assert_eq!(c.hit((170., 390.)), Some(Action::ClearShortcut));
             continue;
         }
+        // Check for duplicate actions too. Tab must be able to advance past
+        // the secondary Back control even when Settings is in the sidebar.
+        c.focus = None;
+        for (i, (_, action)) in c.targets.clone().iter().enumerate() {
+            c.tab(false);
+            assert_eq!(c.focus, Some(*action), "tab at {i}");
+        }
+        c.tab(false);
+        assert_eq!(c.focus, c.targets.first().map(|(_, a)| *a));
+        c.tab(true);
+        assert_eq!(c.focus, c.targets.last().map(|(_, a)| *a));
+        c.focus = None;
+        if let Page::License(start) = page {
+            assert_eq!(c.hit((628., 36.)), Some(Action::Back));
+            assert_eq!(
+                c.hit((662., 467.)),
+                Some(Action::ScrollLicense(Page::LICENSE_STEP))
+            );
+            assert_eq!(c.hit((539., 467.)).is_some(), start > 0);
+            assert!(c.hit((80., 110.)).is_none());
+            continue;
+        }
         let i = (97. * dpi) as usize * frame.width() as usize + (205. * dpi) as usize;
         assert_eq!(c.hit((80., 110.)), Some(Action::Page(Page::Capture)));
         assert_eq!(c.hit((80., 165.)), Some(Action::Page(Page::Shortcuts)));
@@ -148,22 +174,20 @@ fn panel_navigation_keycaps_and_recorder_are_independent() -> Result<()> {
                 assert_eq!(c.hit((660., 241.)), Some(Action::Shortcut(Mode::Window)));
             }
             Page::Stats => assert!(c.hit((510., 136.)).is_none()),
-            Page::Settings => assert_eq!(c.hit((669., 230.)), Some(Action::ToggleClipboard)),
+            Page::Settings => {
+                assert_eq!(c.hit((669., 230.)), Some(Action::ToggleClipboard));
+                assert_eq!(c.hit((659., 41.)), Some(Action::Page(Page::About)));
+            }
+            Page::About => {
+                assert_eq!(c.hit((655., 41.)), Some(Action::Back));
+                assert_eq!(c.hit((400., 208.)), Some(Action::OpenRepository));
+                assert_eq!(c.hit((400., 288.)), Some(Action::Page(Page::License(0))));
+            }
+            Page::License(_) => unreachable!(),
             Page::Shortcuts => {
                 assert_eq!(c.hit((279., 147.)), Some(Action::Shortcut(Mode::Region)))
             }
         }
-        // Every visible control can be reached by keyboard in both directions.
-        c.focus = None;
-        for (i, (_, action)) in c.targets.clone().iter().enumerate() {
-            c.tab(false);
-            assert_eq!(c.focus, Some(*action), "tab at {i}");
-        }
-        c.tab(false);
-        assert_eq!(c.focus, Some(Action::Page(Page::Capture)));
-        c.tab(true);
-        assert_eq!(c.focus, c.targets.last().map(|(_, a)| *a));
-        c.focus = None;
     }
     Ok(())
 }
