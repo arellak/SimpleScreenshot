@@ -170,6 +170,7 @@ impl Draft {
 /// first edit. The exported buffer is also the on-screen preview.
 pub struct Editor {
     original: Arc<Frame>,
+    base_redacted: bool,
     rendered: Arc<Frame>,
     history: Vec<Mark>,
     redo: Vec<Mark>,
@@ -186,6 +187,7 @@ impl Editor {
         Self {
             rendered: Arc::clone(&frame),
             original: frame,
+            base_redacted: false,
             history: vec![],
             redo: vec![],
             draft: None,
@@ -216,10 +218,28 @@ impl Editor {
     }
 
     pub fn redacted(&self) -> bool {
-        self.history
-            .iter()
-            .chain(self.draft.iter().map(|d| &d.mark))
-            .any(|m| m.tool == Tool::SafeBlur)
+        self.base_redacted
+            || self
+                .history
+                .iter()
+                .chain(self.draft.iter().map(|d| &d.mark))
+                .any(|m| m.tool == Tool::SafeBlur)
+    }
+
+    /// Only the flattened selection can leave the desktop overlay. A retry
+    /// after a write error has neither off-crop pixels nor a hidden original.
+    pub fn cropped(&self, selection: Area) -> anyhow::Result<Self> {
+        let mut crop = Self::new(self.image().crop(selection)?);
+        crop.base_redacted = self.base_redacted
+            || self
+                .history
+                .iter()
+                .chain(self.draft.iter().map(|d| &d.mark))
+                .any(|m| {
+                    m.tool == Tool::SafeBlur
+                        && m.extent(self.image()).intersection(selection).is_some()
+                });
+        Ok(crop)
     }
 
     pub fn begin(&mut self, point: Point, margin: i32) {

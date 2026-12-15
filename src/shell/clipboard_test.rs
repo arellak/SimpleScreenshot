@@ -84,11 +84,13 @@ fn isolated_clipboard() -> Result<()> {
         e.begin(Point::new(1, 2), 2);
         e.extend(Point::new(9, 4));
         e.commit();
-        copy_image(owner, e.image())?;
+        let cropped = e.cropped(crate::frame::Area::new(1, 1, 13, 6))?;
+        ensure!(cropped.redacted());
+        copy_image(owner, cropped.image())?;
         OpenClipboard(Some(owner))?;
         let handle = GetClipboardData(CF_DIB.0.into())?;
         let memory = HGLOBAL(handle.0);
-        let expected = e.image().dib();
+        let expected = e.image().crop(crate::frame::Area::new(1, 1, 13, 6))?.dib();
         let size = GlobalSize(memory);
         ensure!(size >= expected.len());
         let data = GlobalLock(memory).cast::<u8>();

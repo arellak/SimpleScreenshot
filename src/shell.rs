@@ -1,6 +1,7 @@
 use crate::{
     frame::{Frame, Point},
-    storage::{APP_NAME, Mode, Shortcuts},
+    shortcuts::{Shortcuts, key_name},
+    storage::{APP_NAME, Mode},
 };
 use anyhow::{Context, Result, ensure};
 use std::{
@@ -234,10 +235,81 @@ impl<T: Copy> Menu<T> {
 
 impl<T: Copy> Drop for Menu<T> {
     fn drop(&mut self) {
-        unsafe {
-            let _ = DestroyMenu(self.handle);
+        if !self.handle.is_invalid() {
+            unsafe {
+                let _ = DestroyMenu(self.handle);
+            }
         }
     }
+}
+
+// Offer direct selection for keys that Windows might handle first (e.g.
+// Print Screen) and for combinations people cannot easily press together.
+pub fn choose_key(owner: HWND, point: Point) -> Result<Option<u16>> {
+    let mut menu = Menu::new()?;
+    menu.item("Print Screen", VK_SNAPSHOT.0, false)?;
+    menu.separator()?;
+    let mut group = |title: &str, keys: Vec<u16>| -> Result<()> {
+        let mut child = Menu::<u16>::new()?;
+        for key in keys {
+            let label = key_name(key).replace('&', "&&");
+            unsafe {
+                AppendMenuW(
+                    child.handle,
+                    MF_STRING,
+                    menu.items.len() + 1,
+                    &HSTRING::from(label),
+                )?;
+            }
+            menu.items.push(key);
+        }
+        unsafe {
+            AppendMenuW(
+                menu.handle,
+                MF_POPUP,
+                child.handle.0 as usize,
+                &HSTRING::from(title),
+            )?;
+        }
+        // DestroyMenu on the parent now owns the submenu.
+        child.handle = HMENU::default();
+        Ok(())
+    };
+    group("Letters", (VK_A.0..=VK_Z.0).collect())?;
+    group("Digits", (VK_0.0..=VK_9.0).collect())?;
+    group("Function keys", (VK_F1.0..=VK_F24.0).collect())?;
+    group("Number pad", (VK_NUMPAD0.0..=VK_DIVIDE.0).collect())?;
+    group(
+        "Navigation",
+        vec![
+            VK_HOME.0, VK_END.0, VK_PRIOR.0, VK_NEXT.0, VK_LEFT.0, VK_RIGHT.0, VK_UP.0, VK_DOWN.0,
+        ],
+    )?;
+    group(
+        "Punctuation",
+        (VK_OEM_1.0..=VK_OEM_3.0)
+            .chain(VK_OEM_4.0..=VK_OEM_8.0)
+            .chain([VK_OEM_102.0])
+            .collect(),
+    )?;
+    group(
+        "Other keys",
+        vec![
+            VK_SPACE.0,
+            VK_TAB.0,
+            VK_ESCAPE.0,
+            VK_RETURN.0,
+            VK_INSERT.0,
+            VK_DELETE.0,
+            VK_BACK.0,
+            VK_PAUSE.0,
+            VK_SCROLL.0,
+            VK_CAPITAL.0,
+            VK_NUMLOCK.0,
+            VK_APPS.0,
+        ],
+    )?;
+    Ok(menu.show(owner, point))
 }
 
 pub struct Hotkeys {
@@ -255,27 +327,23 @@ impl Hotkeys {
 
     pub fn set(&mut self, shortcuts: Shortcuts) {
         self.clear();
-        let modifiers = match shortcuts {
-            Shortcuts::CtrlShift => MOD_CONTROL | MOD_SHIFT,
-            Shortcuts::CtrlAlt => MOD_CONTROL | MOD_ALT,
-            Shortcuts::AltShift => MOD_ALT | MOD_SHIFT,
-            Shortcuts::Off => return,
-        };
         for mode in Mode::ALL {
-            let key = b'0' as u32 + mode.number();
+            let Some(shortcut) = shortcuts.get(mode) else {
+                continue;
+            };
             self.registered[mode as usize] = unsafe {
                 RegisterHotKey(
                     Some(self.owner),
                     mode.number() as i32,
-                    modifiers | MOD_NOREPEAT,
-                    key,
+                    HOT_KEY_MODIFIERS(shortcut.modifiers) | MOD_NOREPEAT,
+                    shortcut.key.into(),
                 )
                 .is_ok()
             };
         }
     }
 
-    fn clear(&mut self) {
+    pub fn clear(&mut self) {
         for mode in Mode::ALL {
             if std::mem::take(&mut self.registered[mode as usize]) {
                 unsafe {

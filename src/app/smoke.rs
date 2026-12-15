@@ -3,10 +3,12 @@
 use super::*;
 use crate::{
     desktop::WindowTarget,
-    frame::Point,
+    editor::Tool,
     native::{APP, Windows},
     shell::TRAY_MESSAGE,
-    storage::Shortcuts,
+    shortcuts::{Shortcut, Shortcuts},
+    storage::Theme,
+    ui::Action,
 };
 use std::{
     fs,
@@ -83,34 +85,129 @@ fn run() -> Result<()> {
     let folder = dir.path().join("output");
     Settings {
         folder: Some(folder.clone()),
-        shortcuts: Shortcuts::Off,
+        shortcuts: Shortcuts([None; 4]),
         ..Default::default()
     }
     .store(&file)?;
     let windows = Windows::create()?;
     let (panel, picker, editor) = (windows.panel, windows.picker, windows.editor);
-    let mut app = App::new(windows, file.clone())?;
+    let app = App::new(windows, file.clone())?;
     let tray = app.tray_ready;
-    app.hotkeys.set(Shortcuts::CtrlShift);
-    let keys = app.hotkeys.registered;
-    app.hotkeys.set(Shortcuts::Off);
-    println!("Tray installed = {tray}, shortcut registrations = {keys:?}");
     APP.with(|slot| slot.replace(Some(app)));
     native::show(panel);
     draw(panel);
     let scale = with_app(|app| app.windows.scale(panel));
-    let toggle = ((530. * scale) as i32, (346. * scale) as i32);
-    drag(panel, toggle, toggle);
+    let click = |x: f32, y: f32| {
+        let pt = ((x * scale).round() as i32, (y * scale).round() as i32);
+        drag(panel, pt, pt);
+        draw(panel);
+    };
+    click(68., 257.);
+    click(669., 230.);
     ensure!(
         Settings::load(&file)?.clipboard,
         "Clipboard switch did not persist"
     );
-    drag(panel, toggle, toggle);
+    click(669., 230.);
     ensure!(
         !Settings::load(&file)?.clipboard,
         "Clipboard switch did not turn off"
     );
-    println!("Panel, native input, preference persistence OK");
+    click(669., 298.);
+    ensure!(Settings::load(&file)?.quick_region);
+    click(669., 298.);
+    ensure!(!Settings::load(&file)?.quick_region);
+    click(669., 442.);
+    ensure!(
+        Settings::load(&file)?.theme == Theme::Light,
+        "Light theme did not persist"
+    );
+    click(669., 442.);
+    ensure!(
+        Settings::load(&file)?.theme == Theme::Dark,
+        "Dark theme did not persist"
+    );
+    println!("Panel, native input, themes and preference persistence OK");
+
+    // Exercise both entry points. Avoid keys used by installed capture tools.
+    click(65., 113.);
+    click(660., 137.);
+    ensure!(with_app(|app| app
+        .recording
+        .as_ref()
+        .is_some_and(|r| r.mode == Mode::Region)));
+    let ctrl_f23 = || {
+        send(panel, WM_KEYDOWN, VK_CONTROL.0 as usize, 0);
+        send(panel, WM_KEYDOWN, VK_F23.0 as usize, 0);
+        send(panel, WM_KEYUP, VK_CONTROL.0 as usize, 0);
+        draw(panel);
+    };
+    ctrl_f23();
+    click(545., 388.);
+    let binding = Some(Shortcut {
+        modifiers: MOD_CONTROL.0,
+        key: VK_F23.0,
+    });
+    ensure!(
+        Settings::load(&file)?.shortcuts.get(Mode::Region) == binding,
+        "Ctrl+F23 was not saved"
+    );
+    ensure!(with_app(|app| app.hotkeys.registered) == [true, false, false, false]);
+
+    click(65., 165.);
+    click(412., 228.);
+    ctrl_f23();
+    click(545., 388.);
+    ensure!(with_app(|app| app
+        .recording
+        .as_ref()
+        .is_some_and(|r| r.error.contains("Region"))));
+    ensure!(Settings::load(&file)?.shortcuts.get(Mode::Window).is_none());
+    send(panel, WM_KEYDOWN, VK_ESCAPE.0 as usize, 0);
+    draw(panel);
+    ensure!(with_app(|app| app.hotkeys.registered[0]));
+
+    // Occupy a different combination on another HWND to force a real
+    // RegisterHotKey failure. Cancel must restore the working Ctrl+F23.
+    unsafe {
+        RegisterHotKey(Some(editor), 735, MOD_ALT | MOD_NOREPEAT, VK_F22.0.into())?;
+    }
+    click(410., 148.);
+    send(panel, WM_SYSKEYDOWN, VK_MENU.0 as usize, 0);
+    send(panel, WM_SYSKEYDOWN, VK_F22.0 as usize, 0);
+    send(panel, WM_SYSKEYUP, VK_MENU.0 as usize, 0);
+    draw(panel);
+    click(545., 388.);
+    ensure!(with_app(|app| app
+        .recording
+        .as_ref()
+        .is_some_and(|r| r.error.contains("Windows"))));
+    ensure!(Settings::load(&file)?.shortcuts.get(Mode::Region) == binding);
+    click(443., 389.);
+    unsafe {
+        UnregisterHotKey(Some(editor), 735)?;
+    }
+    ensure!(with_app(|app| app.hotkeys.registered[0]));
+    click(411., 228.);
+    send(panel, WM_KEYUP, VK_SNAPSHOT.0 as usize, 0);
+    ensure!(with_app(|app| app
+        .recording
+        .as_ref()
+        .unwrap()
+        .candidate
+        .unwrap()
+        .key
+        == VK_SNAPSHOT.0));
+    // Dismiss without ever asking Windows for the user's Print Screen key.
+    send(panel, WM_KILLFOCUS, 0, 0);
+    ensure!(with_app(
+        |app| app.recording.is_none() && app.hotkeys.registered[0]
+    ));
+    draw(panel);
+    click(71., 112.);
+    println!(
+        "Shortcut recording, native registration, conflict rollback and focus cancellation OK"
+    );
 
     if tray {
         send(panel, WM_CLOSE, 0, 0);
@@ -140,8 +237,8 @@ fn run() -> Result<()> {
         )?;
         let _ = DwmFlush();
     }
-    let pt = native::screen_pos(panel, (40., 90.), scale)?;
-    let marker = |px: &[u8]| matches!(px[..3], [0x62, 0x6f, 9] | [0x4f, 0x59, 7]);
+    let pt = native::screen_pos(panel, (205., 98.), scale)?;
+    let marker = |px: &[u8]| matches!(px[..3], [0x68, 0xcf, 0xff] | [0x90, 0xde, 0xff]);
     let mut gdi = false;
     for delay in [0, 20, 80, 150, 300] {
         let started = Instant::now();
@@ -208,45 +305,69 @@ fn run() -> Result<()> {
     ensure!(!folder.exists(), "Cancel should not save");
     println!("Hotkey dispatch and timer cancellation OK");
 
-    native::hide(panel);
     let sample = || Frame::from_bgra(640, 360, vec![234; 640 * 360 * 4]);
     let work = Area::from(desktop::monitor(desktop::cursor()?)?.rcWork);
     let bounds = Area::new(work.x + 20, work.y + 20, 640, 360);
-    let selection = Picker::new(
-        Mode::Region,
-        bounds,
-        sample()?,
-        Vec::new(),
-        Point::new(work.x + 50, work.y + 50),
-    );
-    with_app(|app| {
-        app.restore_panel = true;
-        app.stage = Stage::Picking(Box::new(selection));
-        app.windows.show_picker(bounds)
-    })?;
+    // Use the real hotkey, delay, overlay and export paths, substituting
+    // only the frozen frame so real desktop content cannot reach the tests.
+    let region = || -> Result<()> {
+        send(panel, WM_HOTKEY, Mode::Region.number() as usize, 0);
+        with_app(|app| {
+            ensure!(matches!(app.stage, Stage::Waiting(Mode::Region)));
+            ensure!(app.hotkeys.registered == [false; 4]);
+            app.stop_waiting();
+            app.present_capture(
+                Mode::Region,
+                bounds,
+                sample()?,
+                Point::new(work.x + 50, work.y + 50),
+            )
+        })?;
+        draw(picker);
+        Ok(())
+    };
+    region()?;
+    let click_tool = |action| {
+        let (x, y) = with_app(|app| app.controls.anchor(action)).expect("missing toolbar control");
+        let pt = (x as i32 + 10, y as i32 - 10);
+        drag(picker, pt, pt);
+        draw(picker);
+    };
+    click_tool(Action::Tool(Tool::SafeBlur));
+    drag(picker, (240, 172), (345, 218));
     draw(picker);
-    drag(picker, (610, 346), (30, 14));
-    draw(editor);
+    // Enter after annotating without a region must not export the desktop.
+    send(picker, WM_KEYDOWN, VK_RETURN.0 as usize, 0);
+    draw(picker);
+    ensure!(!folder.exists() && with_app(|app| matches!(app.stage, Stage::Picking(_))));
+    drag(picker, (610, 346), (30, 115));
+    draw(picker);
     ensure!(
-        with_app(|app| matches!(app.stage, Stage::Editing(_))),
-        "Region drag did not open the editor"
+        with_app(
+            |app| matches!(&app.stage,Stage::Picking(s) if s.selection()==Some(Area::new(30,115,581,232)))
+        ),
+        "Region must remain in the selector after release"
     );
-    let r = native::client(editor)?;
-    drag(
-        editor,
-        (r.w / 2 - 55, r.h / 2 - 40),
-        (r.w / 2 + 55, r.h / 2 + 48),
-    );
-    draw(editor);
+    ensure!(!unsafe { IsWindowVisible(editor) }.as_bool());
+    send(picker, WM_KEYDOWN, VK_R.0 as usize, 0);
+    drag(picker, (175, 153), (450, 310));
+    draw(picker);
+    click_tool(Action::Undo);
+    click_tool(Action::Redo);
+    click_tool(Action::Select);
+    drag(picker, (610, 346), (580, 317));
+    draw(picker);
     let expected = with_app(|app| {
-        let Stage::Editing(review) = &app.stage else {
+        let Stage::Picking(selection) = &app.stage else {
             unreachable!()
         };
-        assert!(review.editor.redacted());
-        review.editor.image().rgb()
+        assert_eq!(selection.selection(), Some(Area::new(30, 115, 551, 203)));
+        let crop = selection.export().unwrap().unwrap();
+        assert!(crop.redacted());
+        crop.image().rgb()
     });
-    ensure!(!folder.exists(), "Editor wrote an unconfirmed image");
-    send(editor, WM_KEYDOWN, VK_RETURN.0 as usize, 0);
+    ensure!(!folder.exists(), "Selector wrote an unconfirmed image");
+    send(picker, WM_KEYDOWN, VK_RETURN.0 as usize, 0);
     pump_until(|| with_app(|app| matches!(app.stage, Stage::Idle)))?;
     let png = fs::read_dir(&folder)?
         .next()
@@ -261,6 +382,13 @@ fn run() -> Result<()> {
         "Saved file did not match the edited image"
     );
     println!("Region, safe blur, Enter and flattened PNG OK");
+    ensure!(with_app(|app| app.hotkeys.registered[0]));
+    region()?;
+    drag(picker, (40, 130), (510, 325));
+    draw(picker);
+    send(picker, WM_KEYDOWN, VK_ESCAPE.0 as usize, 0);
+    ensure!(with_app(|app| matches!(app.stage, Stage::Idle)));
+    ensure!(fs::read_dir(&folder)?.count() == 1, "Escape saved a region");
 
     with_app(|app| app.captured(Mode::Screen, sample()?))?;
     draw(editor);
@@ -287,16 +415,38 @@ fn run() -> Result<()> {
         "Quick save used the wrong folder"
     );
     draw(panel);
-    let details = ((503. * scale) as i32, (476. * scale) as i32);
-    drag(panel, details, details);
+    click(68., 257.);
+    click(669., 298.);
+    region()?;
+    send(picker, WM_KEYDOWN, VK_B.0 as usize, 0);
+    drag(picker, (72, 155), (445, 245));
+    draw(picker);
+    ensure!(with_app(|app| matches!(app.stage, Stage::Picking(_))));
+    send(picker, WM_KEYDOWN, VK_V.0 as usize, 0);
+    drag(picker, (56, 130), (468, 277));
+    pump_until(|| with_app(|app| matches!(app.stage, Stage::Idle)))?;
+    let stats = Settings::load(&file)?.stats;
+    ensure!((stats.saved, stats.protected) == (3, 2) && fs::read_dir(&updated)?.count() == 2);
+    println!("Region cancellation and optional save on release with preselection redaction OK");
     draw(panel);
-    ensure!(with_app(|app| app.details), "Statistics view did not open");
+    click(68., 210.);
+    draw(panel);
+    ensure!(
+        with_app(|app| app.page == Page::Stats),
+        "Statistics view did not open"
+    );
     send(panel, WM_KEYDOWN, VK_ESCAPE.0 as usize, 0);
     ensure!(
-        !with_app(|app| app.details),
+        !with_app(|app| app.page == Page::Stats),
         "Statistics view did not close"
     );
-    println!("Cancel, folder change, quick save and local statistics OK");
+    draw(panel);
+    click(65., 165.);
+    click(410., 148.);
+    click(168., 389.);
+    ensure!(Settings::load(&file)?.shortcuts == Shortcuts([None; 4]));
+    ensure!(!with_app(|app| app.hotkeys.registered[0]));
+    println!("Cancel, folder change, quick save, shortcut clearing and local statistics OK");
     window?;
     ensure!(gdi, "GDI could not see the test window");
     ensure!(tray, "No Windows notification area");

@@ -6,12 +6,13 @@ mod smoke;
 use crate::{
     desktop,
     editor::Editor,
-    frame::{Area, Frame},
+    frame::{Area, Frame, Point},
     native::{self, Windows},
     paint::Painter,
     shell::{self, Hotkeys, Tray},
+    shortcuts::Recording,
     storage::{self, Mode, Saved, Settings},
-    ui::{Controls, Panel, Picker, Review},
+    ui::{Controls, Page, Panel, Picker, Review},
     window_capture,
 };
 use anyhow::{Context, Result, anyhow, ensure};
@@ -84,12 +85,14 @@ pub struct App {
     delay: u32,
     restore_panel: bool,
     tray_ready: bool,
-    details: bool,
+    page: Page,
+    recording: Option<Recording>,
 }
 
 impl App {
     pub fn new(windows: Windows, settings_file: PathBuf) -> Result<Self> {
         let settings = Settings::load(&settings_file)?;
+        windows.set_theme(settings.theme);
         let folder_label = Self::folder_label(&settings);
         let mut hotkeys = Hotkeys::new(windows.panel);
         hotkeys.set(settings.shortcuts);
@@ -114,7 +117,8 @@ impl App {
             stage: Stage::Idle,
             delay: 0,
             restore_panel: false,
-            details: false,
+            page: Page::Capture,
+            recording: None,
         })
     }
 
@@ -135,10 +139,10 @@ impl App {
                 .as_ref()
                 .unwrap()
                 .paint(dc, area, scale, |p, bounds| {
-                    if hwnd == self.windows.panel && self.details {
-                        crate::ui::draw_stats(p, &mut self.controls, &self.settings.stats);
-                    } else if hwnd == self.windows.panel {
+                    if hwnd == self.windows.panel {
                         Panel {
+                            page: self.page,
+                            recording: self.recording.as_ref(),
                             settings: &self.settings,
                             folder: &self.folder_label,
                             delay: self.delay,
@@ -155,11 +159,18 @@ impl App {
                             bounds,
                             scale,
                             self.settings.clipboard,
+                            self.settings.theme,
                         )?;
                     } else if hwnd == self.windows.picker
                         && let Stage::Picking(picker) = &mut self.stage
                     {
-                        picker.draw(p, bounds, native::dpi_scale(hwnd))?;
+                        picker.draw(
+                            p,
+                            &mut self.controls,
+                            bounds,
+                            self.settings.theme,
+                            self.settings.clipboard,
+                        )?;
                     }
                     Ok(())
                 })
@@ -200,14 +211,17 @@ impl App {
     }
 
     fn request_capture(&mut self, mode: Mode) -> Result<()> {
-        if !matches!(self.stage, Stage::Idle) {
+        if !matches!(self.stage, Stage::Idle) || self.recording.is_some() {
             return Ok(());
         }
         let panel = self.windows.panel;
         self.restore_panel =
             unsafe { IsWindowVisible(panel).as_bool() && !IsIconic(panel).as_bool() };
         self.status.clear();
-        self.details = false;
+        self.page = Page::Capture;
+        // A user may bind plain B, Enter, Ctrl+C, etc. Release the global
+        // bindings so local editing commands still work during the capture.
+        self.hotkeys.clear();
         self.controls = Controls::default();
         native::hide(panel);
         self.stage = Stage::Waiting(mode);
@@ -243,13 +257,30 @@ impl App {
             desktop::virtual_screen()
         };
         let frame = desktop::snapshot(bounds)?;
+        self.present_capture(mode, bounds, frame, cursor)
+    }
+
+    fn present_capture(
+        &mut self,
+        mode: Mode,
+        bounds: Area,
+        frame: Frame,
+        cursor: Point,
+    ) -> Result<()> {
         if matches!(mode, Mode::Window | Mode::Region) {
             let targets = if mode == Mode::Window {
                 desktop::windows()?
             } else {
                 Vec::new()
             };
-            let picker = Picker::new(mode, bounds, frame, targets, cursor);
+            let picker = Picker::new(
+                mode,
+                bounds,
+                frame,
+                targets,
+                cursor,
+                self.settings.quick_region,
+            );
             self.windows.show_picker(bounds)?;
             self.stage = Stage::Picking(Box::new(picker));
             native::redraw(self.windows.picker);
@@ -259,34 +290,16 @@ impl App {
         Ok(())
     }
 
-    fn choose(&mut self) -> Result<()> {
+    fn choose_window(&mut self) -> Result<()> {
         let Stage::Picking(picker) = &self.stage else {
             return Ok(());
         };
-        let Some(area) = picker.selection() else {
+        let Some(target) = picker.target().cloned() else {
             return Ok(());
         };
-        let mode = picker.mode;
-        if mode == Mode::Window {
-            let Some(target) = picker.target().cloned() else {
-                return Ok(());
-            };
-            self.start_timer(WORK_TIMER, 32)?;
-            native::hide(self.windows.picker);
-            self.stage = Stage::Window(thread::spawn(move || window_capture::capture(&target)));
-        } else {
-            if area.w == 1 && area.h == 1 {
-                if let Stage::Picking(picker) = &mut self.stage {
-                    picker.anchor = None;
-                }
-                native::redraw(self.windows.picker);
-                return Ok(());
-            }
-            let image = picker.crop(area)?;
-            native::hide(self.windows.picker);
-            self.stage = Stage::Idle;
-            self.captured(mode, image)?;
-        }
+        self.start_timer(WORK_TIMER, 32)?;
+        native::hide(self.windows.picker);
+        self.stage = Stage::Window(thread::spawn(move || window_capture::capture(&target)));
         Ok(())
     }
 
@@ -308,6 +321,30 @@ impl App {
     }
 
     fn confirm(&mut self, force_copy: bool) -> Result<()> {
+        if let Stage::Picking(picker) = &self.stage {
+            if picker.dragging() {
+                return Ok(());
+            }
+            if picker.mode == Mode::Window {
+                return self.choose_window();
+            }
+            let Some(region) = picker.export()? else {
+                // If the user drew first, Enter takes them to the selection tool.
+                if let Stage::Picking(picker) = &mut self.stage {
+                    picker.action(crate::ui::Action::Select);
+                }
+                native::redraw(self.windows.picker);
+                return Ok(());
+            };
+            native::release_mouse();
+            native::hide(self.windows.picker);
+            self.stage = Stage::Idle;
+            return self.save(
+                Mode::Region,
+                Document::Edited(region),
+                force_copy || self.settings.clipboard,
+            );
+        }
         if !matches!(self.stage, Stage::Editing(_)) {
             return Ok(());
         }
@@ -369,8 +406,8 @@ impl App {
         let saved = match job.result {
             Ok(saved) => saved,
             Err(error) => {
-                // Preserve the image and undo history. This also handles quick
-                // captures, which had no editor until the write failed.
+                // Keep the finished pixels available for a retry, including
+                // quick captures and the flattened crop from the selector.
                 self.edit(job.document.review(job.mode))?;
                 let text = format!(
                     "{error:#}\n\nYour screenshot is still open. Choose a different folder and try saving again?"
@@ -431,6 +468,9 @@ impl App {
         native::hide(self.windows.picker);
         self.controls = Controls::default();
         self.stage = Stage::Idle;
+        if self.recording.is_none() {
+            self.hotkeys.set(self.settings.shortcuts);
+        }
         // Release the potentially multi-monitor Direct2D backing surface
         // when we're done. No captured pixels are needed in the tray.
         self.painter = None;

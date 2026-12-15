@@ -1,4 +1,4 @@
-use crate::frame::Frame;
+use crate::{frame::Frame, shortcuts::Shortcuts};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -37,32 +37,10 @@ impl Mode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Shortcuts {
+pub enum Theme {
     #[default]
-    CtrlShift,
-    CtrlAlt,
-    AltShift,
-    Off,
-}
-
-impl Shortcuts {
-    pub const ALL: [Self; 4] = [Self::CtrlShift, Self::CtrlAlt, Self::AltShift, Self::Off];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::CtrlShift => "Ctrl + Shift",
-            Self::CtrlAlt => "Ctrl + Alt",
-            Self::AltShift => "Alt + Shift",
-            Self::Off => "Off",
-        }
-    }
-
-    pub fn combination(self, mode: Mode) -> String {
-        if self == Self::Off {
-            return String::new();
-        }
-        format!("{} + {}", self.label(), mode.number())
-    }
+    Dark,
+    Light,
 }
 
 #[derive(Clone, Default, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -100,6 +78,8 @@ pub struct Settings {
     pub folder: Option<PathBuf>,
     pub clipboard: bool,
     pub edit: bool,
+    pub quick_region: bool,
+    pub theme: Theme,
     pub shortcuts: Shortcuts,
     pub stats: Statistics,
 }
@@ -110,6 +90,8 @@ impl Default for Settings {
             folder: None,
             clipboard: false,
             edit: true,
+            quick_region: false,
+            theme: Theme::default(),
             shortcuts: Shortcuts::default(),
             stats: Statistics::default(),
         }
@@ -241,10 +223,13 @@ mod tests {
         let file = dir.path().join("local/settings.json");
         let mut prefs = Settings::load(&file).unwrap();
         assert!(prefs.edit);
+        assert!(!prefs.quick_region);
         assert!(!prefs.clipboard);
         prefs.store(&file).unwrap();
         prefs.clipboard = true;
-        prefs.shortcuts = Shortcuts::CtrlAlt;
+        prefs.quick_region = true;
+        prefs.shortcuts.0[1] = None;
+        prefs.theme = Theme::Light;
         prefs.folder = Some(dir.path().join("Bilder – 📷"));
         prefs.stats.saved = 7;
         prefs.store(&file).unwrap();

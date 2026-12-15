@@ -1,32 +1,27 @@
 mod icons;
+mod palette;
 mod panel;
 mod picker;
 mod review;
+mod shortcut_ui;
 mod stats;
 #[cfg(test)]
 mod tests;
+mod toolbar;
 
-pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Panel, delay_label};
+use palette::Palette;
+pub use panel::{PANEL_HEIGHT, PANEL_WIDTH, Page, Panel, delay_label};
 pub use picker::Picker;
 pub use review::Review;
-pub use stats::draw_stats;
 
 use crate::{
-    editor::Tool,
+    editor::{Editor, Tool},
     paint::{Painter, Pos, Rect, strong},
-    storage::Mode,
+    storage::{Mode, Theme},
 };
 
-const INK: u32 = 0x182b2a;
-const SUBTLE: u32 = 0x607270;
-const PAPER: u32 = 0xf4f7f6;
 const WHITE: u32 = 0xffffff;
-const LINE: u32 = 0xd9e2df;
-const TEAL: u32 = 0x096f62;
-const DEEP: u32 = 0x07594f;
-const MINT: u32 = 0xe0f3ee;
-const GOLD: u32 = 0xffca5c;
-const RUST: u32 = 0xa43f20;
+const GOLD: u32 = 0xffcf68;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Action {
@@ -36,10 +31,22 @@ pub enum Action {
     OpenFolder,
     ToggleClipboard,
     ToggleEdit,
-    Shortcuts,
-    Stats,
+    ToggleQuickRegion,
+    ToggleTheme,
+    Page(Page),
+    Shortcut(Mode),
+    ToggleModifier(u32),
+    PickKey,
+    ApplyShortcut,
+    ClearShortcut,
+    DefaultShortcut,
     Show,
     Quit,
+    Select,
+    MoveToolbar,
+    ToggleToolbar,
+    SelectAll,
+    ClearSelection,
     Tool(Tool),
     Color(u32),
     Weight(u8),
@@ -49,10 +56,25 @@ pub enum Action {
     Fit,
     Cancel,
     Save,
+    SaveCopy,
+}
+
+impl Editor {
+    fn ui_action(&mut self, action: Action) {
+        match action {
+            Action::Tool(t) => self.tool = t,
+            Action::Color(c) => self.color = c,
+            Action::Weight(w) => self.weight = w,
+            Action::Undo => self.undo(),
+            Action::Redo => self.redo(),
+            _ => {}
+        }
+    }
 }
 
 #[derive(Default)]
 pub struct Controls {
+    colors: Palette,
     targets: Vec<(Rect, Action)>,
     pub hover: Option<Action>,
     pub pressed: Option<Action>,
@@ -63,6 +85,7 @@ impl Controls {
     pub fn hit(&self, pos: Pos) -> Option<Action> {
         self.targets
             .iter()
+            .rev() // A shortcut button can sit on top of a capture row.
             .find(|(r, _)| r.contains(pos))
             .map(|(_, a)| *a)
     }
@@ -92,7 +115,8 @@ impl Controls {
         self.focus = Some(self.targets[next].1);
     }
 
-    fn start(&mut self) {
+    fn start(&mut self, theme: Theme) {
+        self.colors = theme.palette();
         self.targets.clear();
     }
 
@@ -103,7 +127,7 @@ impl Controls {
 
     fn finish(&mut self, p: &Painter) {
         if let Some((r, _)) = self.targets.iter().find(|(_, a)| Some(*a) == self.focus) {
-            p.border(r.inset(-2.), 9., 2., 0x1870be);
+            p.border(r.inset(-1.5), 8., 2., self.colors.accent);
         } else {
             self.focus = None;
         }
@@ -111,15 +135,16 @@ impl Controls {
 
     fn button(&mut self, p: &Painter, r: Rect, action: Action, label: &str, primary: bool) {
         let hover = self.add(r, action);
+        let t = self.colors;
         let (bg, fg) = match (primary, hover) {
-            (true, false) => (TEAL, WHITE),
-            (true, true) => (DEEP, WHITE),
-            (false, true) => (MINT, DEEP),
-            (false, false) => (WHITE, INK),
+            (true, false) => (t.button, t.on_button),
+            (true, true) => (t.button_hover, t.on_button),
+            (false, true) => (t.wash, t.accent),
+            (false, false) => (t.raised, t.ink),
         };
         p.fill(r, 7., bg);
         if !primary {
-            p.border(r.inset(0.5), 7., 1., if hover { TEAL } else { LINE });
+            p.border(r.inset(0.5), 7., 1., if hover { t.accent } else { t.line });
         }
         p.text(r, label, strong(13).center(), fg);
     }

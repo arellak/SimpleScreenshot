@@ -5,6 +5,7 @@ use crate::{
     desktop,
     frame::{Area, Point},
     paint::Pos,
+    storage::Theme,
     ui::{PANEL_HEIGHT, PANEL_WIDTH},
 };
 use anyhow::{Context, Result, ensure};
@@ -98,8 +99,6 @@ impl Windows {
                 dwm_attribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 1);
             }
             dwm_attribute(picker, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0);
-            dwm_attribute(panel, DWMWA_CAPTION_COLOR, 0xf6f7f4);
-            dwm_attribute(editor, DWMWA_CAPTION_COLOR, 0xffffff);
             let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
             let windows = Self {
                 panel,
@@ -110,6 +109,17 @@ impl Windows {
             };
             center(panel, PANEL_WIDTH, PANEL_HEIGHT)?;
             Ok(windows)
+        }
+    }
+
+    pub fn set_theme(&self, theme: Theme) {
+        for hwnd in [self.panel, self.editor] {
+            dwm_attribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE,
+                i32::from(theme == Theme::Dark),
+            );
+            dwm_attribute(hwnd, DWMWA_CAPTION_COLOR, theme.caption());
         }
     }
 
@@ -246,6 +256,22 @@ pub fn client(hwnd: HWND) -> Result<Area> {
 
 pub fn dpi_scale(hwnd: HWND) -> f32 {
     (unsafe { GetDpiForWindow(hwnd) }.max(96) as f32) / 96.
+}
+
+pub fn monitor_scale(point: Point) -> f32 {
+    unsafe {
+        let monitor = MonitorFromPoint(
+            POINT {
+                x: point.x,
+                y: point.y,
+            },
+            MONITOR_DEFAULTTONEAREST,
+        );
+        let mut dpi = GetDpiForSystem();
+        let mut y_dpi = 0;
+        let _ = GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi, &mut y_dpi);
+        dpi.max(96) as f32 / 96.
+    }
 }
 
 pub fn show(hwnd: HWND) {

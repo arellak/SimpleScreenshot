@@ -56,11 +56,11 @@ fn icon() -> Vec<u8> {
                             continue;
                         }
                         let rgb = if a.hypot(b) <= 2.45 {
-                            [255, 202, 92]
+                            [255, 207, 104]
                         } else if a.max(b) <= 5.55 && a.max(b) > 3.8 && a.min(b) > 1.65 {
                             [255, 255, 255]
                         } else {
-                            [9, 112, 99]
+                            [42, 43, 53]
                         };
                         for k in 0..3 {
                             color[k] += rgb[k];

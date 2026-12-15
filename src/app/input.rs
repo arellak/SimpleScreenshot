@@ -5,8 +5,9 @@ use crate::{
     native::{self, key_down},
     paint::Pos,
     shell::TRAY_MESSAGE,
+    shortcuts::modifier,
     storage::Mode,
-    ui::Action,
+    ui::{Action, Page},
 };
 use anyhow::Result;
 use windows::Win32::{
@@ -37,8 +38,10 @@ impl App {
         match message {
             WM_PAINT => self.draw(hwnd)?,
             WM_CLOSE if hwnd == panel => {
+                self.cancel_recording();
                 if self.tray_ready {
-                    self.details = false;
+                    self.page = Page::Capture;
+                    self.controls = Default::default();
                     native::hide(panel);
                 } else {
                     self.command(Action::Quit)?;
@@ -50,6 +53,7 @@ impl App {
                     self.cancel();
                 }
             }
+            WM_KILLFOCUS if hwnd == panel => self.cancel_recording(),
             WM_KILLFOCUS if hwnd == self.windows.picker => self.cancel(),
             WM_TIMECHANGE if hwnd == panel => native::redraw(panel),
             native::SHOW_PANEL => self.show(),
@@ -59,7 +63,11 @@ impl App {
                     self.cancel();
                 }
             }
-            WM_HOTKEY if (1..=4).contains(&wp.0) => self.request_capture(Mode::ALL[wp.0 - 1])?,
+            WM_HOTKEY
+                if (1..=Mode::ALL.len()).contains(&wp.0) && self.hotkeys.registered[wp.0 - 1] =>
+            {
+                self.request_capture(Mode::ALL[wp.0 - 1])?
+            }
             TRAY_MESSAGE => {
                 // In NOTIFYICON_VERSION_4 the event is LOWORD(lParam) and
                 // the popup anchor (with signed screen coordinates) is wParam.
@@ -70,6 +78,12 @@ impl App {
                     _ => {}
                 }
             }
+            WM_KEYDOWN | WM_KEYUP | WM_SYSKEYDOWN | WM_SYSKEYUP
+                if hwnd == panel && self.recording.is_some() =>
+            {
+                self.record_key(message, VIRTUAL_KEY(wp.0 as u16), lp.0 & (1 << 30) != 0)?;
+            }
+            WM_SYSCHAR if self.recording.is_some() => {}
             WM_KEYDOWN => self.key(hwnd, VIRTUAL_KEY(wp.0 as u16), lp.0 & (1 << 30) != 0)?,
             WM_RBUTTONDOWN if hwnd == self.windows.picker => self.cancel(),
             WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -90,7 +104,7 @@ impl App {
                     review.end();
                 }
                 if let Stage::Picking(picker) = &mut self.stage {
-                    picker.anchor = None;
+                    picker.cancel_drag();
                 }
                 native::redraw(hwnd);
             }
@@ -103,10 +117,12 @@ impl App {
                 }
             }
             WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
-                let pos = self.logical(hwnd, native::mouse(hwnd).unwrap_or_default());
+                let point = native::mouse(hwnd).unwrap_or_default();
+                let pos = self.logical(hwnd, point);
                 let cursor = match &self.stage {
-                    Stage::Picking(picker) if picker.mode == Mode::Window => IDC_HAND,
-                    Stage::Picking(_) => IDC_CROSS,
+                    _ if self.controls.hit(pos) == Some(Action::MoveToolbar) => IDC_SIZEALL,
+                    _ if self.controls.hit(pos).is_some() => IDC_HAND,
+                    Stage::Picking(picker) => picker.cursor(point),
                     Stage::Editing(review) if review.over_image(pos) => {
                         if key_down(VK_SPACE) {
                             IDC_SIZEALL
@@ -114,7 +130,6 @@ impl App {
                             IDC_CROSS
                         }
                     }
-                    _ if self.controls.hit(pos).is_some() => IDC_HAND,
                     _ => IDC_ARROW,
                 };
                 native::set_cursor(cursor);
@@ -133,20 +148,18 @@ impl App {
     fn down(&mut self, hwnd: HWND, point: Point, middle: bool) -> Result<()> {
         self.controls.focus = None;
         let pos = self.logical(hwnd, point);
-        if let Stage::Picking(picker) = &mut self.stage {
-            if middle {
-                return Ok(());
-            }
-            picker.move_to(point);
-            if picker.mode == Mode::Window && picker.target().is_none() {
-                return Ok(());
-            }
-            picker.anchor = Some(picker.point);
-        } else if let Some(action) = self.controls.hit(pos) {
+        let hit = self.controls.hit(pos);
+        if let Some(action) = hit
+            && action != Action::MoveToolbar
+        {
             if middle {
                 return Ok(());
             }
             self.controls.pressed = Some(action);
+        } else if let Stage::Picking(picker) = &mut self.stage {
+            if middle || !picker.begin(point, hit == Some(Action::MoveToolbar)) {
+                return Ok(());
+            }
         } else if let Stage::Editing(review) = &mut self.stage {
             if !review.begin(pos, middle || key_down(VK_SPACE)) {
                 return Ok(());
@@ -163,24 +176,24 @@ impl App {
 
     fn motion(&mut self, hwnd: HWND, point: Point) {
         let pos = self.logical(hwnd, point);
-        if let Stage::Picking(picker) = &mut self.stage {
-            let previous = picker.point;
-            picker.move_to(point);
-            if picker.point != previous {
-                native::redraw(hwnd);
-            }
-            return;
-        }
         let hover = self.controls.hit(pos);
         if self.controls.hover != hover {
             self.controls.hover = hover;
             native::track_mouse(hwnd);
             native::redraw(hwnd);
         }
-        if let Stage::Editing(review) = &mut self.stage
-            && review.motion(pos)
-        {
-            native::redraw(hwnd);
+        match &mut self.stage {
+            Stage::Picking(picker) => {
+                if picker.move_to(point) {
+                    native::redraw(hwnd);
+                }
+            }
+            Stage::Editing(review) => {
+                if review.motion(pos) {
+                    native::redraw(hwnd);
+                }
+            }
+            _ => {}
         }
     }
 
@@ -190,14 +203,13 @@ impl App {
         }
         native::release_mouse();
         let pos = self.logical(hwnd, point);
-        if let Stage::Picking(picker) = &mut self.stage {
-            if !middle && picker.anchor.is_some() {
-                picker.move_to(point);
-                self.choose()?;
-            }
-        } else if let Some(action) = self.controls.pressed.take() {
+        if let Some(action) = self.controls.pressed.take() {
             if !middle && self.controls.hit(pos) == Some(action) {
                 self.command(action)?;
+            }
+        } else if let Stage::Picking(picker) = &mut self.stage {
+            if !middle && picker.end(point) {
+                self.confirm(false)?;
             }
         } else if let Stage::Editing(review) = &mut self.stage {
             review.motion(pos);
@@ -207,32 +219,88 @@ impl App {
         Ok(())
     }
 
+    fn record_key(&mut self, message: u32, key: VIRTUAL_KEY, repeated: bool) -> Result<()> {
+        let Some(r) = &mut self.recording else {
+            return Ok(());
+        };
+        let down = matches!(message, WM_KEYDOWN | WM_SYSKEYDOWN);
+        if let Some(mask) = modifier(key) {
+            r.hold(mask, down);
+        } else if (down && !repeated) || (!down && key == VK_SNAPSHOT) {
+            // Print Screen can arrive as a lone key-up. Also consult the
+            // message queue for modifiers already held when recording began.
+            let flags = (u32::from(key_down(VK_CONTROL)) * MOD_CONTROL.0)
+                | (u32::from(key_down(VK_MENU)) * MOD_ALT.0)
+                | (u32::from(key_down(VK_SHIFT)) * MOD_SHIFT.0)
+                | (u32::from(key_down(VK_LWIN) || key_down(VK_RWIN)) * MOD_WIN.0);
+            let mods = flags | r.held();
+            if key == VK_ESCAPE && mods == 0 {
+                return self.command(Action::Cancel);
+            }
+            if key == VK_TAB && mods & !MOD_SHIFT.0 == 0 {
+                self.controls.tab(mods != 0);
+            } else if matches!(key, VK_RETURN | VK_SPACE)
+                && mods == 0
+                && let Some(action) = self.controls.focus
+            {
+                return self.command(action);
+            } else if key == VK_RETURN && mods == 0 && r.candidate.is_some() {
+                return self.command(Action::ApplyShortcut);
+            } else {
+                self.controls.focus = None;
+                r.record(key.0, flags);
+            }
+        }
+        native::redraw(self.windows.panel);
+        Ok(())
+    }
+
     fn key(&mut self, hwnd: HWND, key: VIRTUAL_KEY, repeated: bool) -> Result<()> {
         let shift = key_down(VK_SHIFT);
         let ctrl = key_down(VK_CONTROL);
         if key == VK_ESCAPE && !repeated {
-            if let Stage::Editing(review) = &mut self.stage
-                && review.editor.is_drawing()
-            {
-                review.editor.cancel_mark();
-                native::release_mouse();
-                native::redraw(hwnd);
-            } else if matches!(self.stage, Stage::Idle) {
-                if self.details {
-                    self.command(Action::Stats)?;
-                } else if self.tray_ready {
-                    native::hide(self.windows.panel);
+            match &mut self.stage {
+                Stage::Editing(review) if review.editor.is_drawing() => {
+                    review.editor.cancel_mark();
+                    native::release_mouse();
+                    native::redraw(hwnd);
                 }
-            } else {
-                self.cancel();
+                Stage::Picking(picker) if picker.dragging() => {
+                    picker.cancel_drag();
+                    native::release_mouse();
+                    native::redraw(hwnd);
+                }
+                Stage::Idle if self.page != Page::Capture => {
+                    self.command(Action::Page(Page::Capture))?
+                }
+                Stage::Idle if self.tray_ready => native::hide(self.windows.panel),
+                _ => self.cancel(),
             }
             return Ok(());
         }
-        if let Stage::Picking(picker) = &self.stage {
-            if key == VK_RETURN && !repeated && picker.mode == Mode::Window {
-                self.choose()?;
+        if let Stage::Picking(picker) = &mut self.stage {
+            if picker.dragging() {
+                return Ok(());
             }
-            return Ok(());
+            if picker.mode == Mode::Window {
+                if key == VK_RETURN && !repeated {
+                    self.choose_window()?;
+                }
+                return Ok(());
+            }
+            let step = if shift { 10 } else { 1 };
+            let delta = match key {
+                VK_LEFT => Some((-step, 0)),
+                VK_RIGHT => Some((step, 0)),
+                VK_UP => Some((0, -step)),
+                VK_DOWN => Some((0, step)),
+                _ => None,
+            };
+            if let Some((dx, dy)) = delta {
+                picker.nudge(dx, dy);
+                native::redraw(hwnd);
+                return Ok(());
+            }
         }
         if key == VK_TAB {
             self.controls.tab(shift);
@@ -251,22 +319,24 @@ impl App {
         if matches!(self.stage, Stage::Idle) {
             if !ctrl && !shift && (VK_1.0..=VK_4.0).contains(&key.0) {
                 self.request_capture(Mode::ALL[(key.0 - VK_1.0) as usize])?;
-            } else if key == VK_RETURN && self.details {
-                self.command(Action::Stats)?;
-            } else if key == VK_RETURN {
+            } else if key == VK_RETURN && self.page == Page::Capture {
                 self.request_capture(Mode::Region)?;
             }
-        } else if matches!(self.stage, Stage::Editing(_)) {
+        } else if matches!(self.stage, Stage::Editing(_) | Stage::Picking(_)) {
             let action = match key {
                 VK_RETURN => Action::Save,
                 VK_S if ctrl => Action::Save,
-                VK_C if ctrl => return self.confirm(true),
+                VK_C if ctrl => Action::SaveCopy,
                 VK_Z if ctrl && !shift => Action::Undo,
                 VK_Y | VK_Z if ctrl => Action::Redo,
                 VK_B if !ctrl => Action::Tool(Tool::SafeBlur),
                 VK_L if !ctrl => Action::Tool(Tool::Line),
                 VK_R if !ctrl => Action::Tool(Tool::Rectangle),
                 VK_P if !ctrl => Action::Tool(Tool::Pen),
+                VK_V | VK_S if !ctrl => Action::Select,
+                VK_H if !ctrl => Action::ToggleToolbar,
+                VK_A if ctrl => Action::SelectAll,
+                VK_DELETE => Action::ClearSelection,
                 VK_ADD | VK_OEM_PLUS => Action::Zoom(1),
                 VK_SUBTRACT | VK_OEM_MINUS => Action::Zoom(-1),
                 VK_0 | VK_NUMPAD0 => Action::Fit,

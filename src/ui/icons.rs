@@ -13,6 +13,14 @@ pub enum Icon {
     Clipboard,
     Timer,
     Key,
+    CaptureTab,
+    Settings,
+    Stats,
+    Power,
+    Sun,
+    Close,
+    Grip,
+    Arrow,
     Undo,
     Redo,
     Check,
@@ -42,6 +50,65 @@ pub fn icon(p: &Painter, icon: Icon, center: Pos, size: f32, ink: u32) {
     };
 
     match icon {
+        Icon::CaptureTab => {
+            path(&[
+                (2., 8.),
+                (2., 6.),
+                (7., 6.),
+                (9., 3.5),
+                (15., 3.5),
+                (17., 6.),
+                (22., 6.),
+                (22., 20.),
+                (2., 20.),
+                (2., 8.),
+            ]);
+            p.ring(pt(12., 13.), 4. * k, 1.8 * k, ink);
+        }
+        Icon::Settings => {
+            for (x, y) in [(8., 5.), (16., 12.), (10., 19.)] {
+                segment((3., y), (x - 2.5, y));
+                p.ring(pt(x, y), 2.4 * k, 1.8 * k, ink);
+                segment((x + 2.5, y), (21., y));
+            }
+        }
+        Icon::Stats => {
+            for (x, y) in [(5., 14.), (12., 4.), (19., 9.)] {
+                segment((x, 20.), (x, y));
+            }
+        }
+        Icon::Power => {
+            segment((12., 2.), (12., 11.));
+            let mut last = pt(0., 0.);
+            for i in 0..=24 {
+                let a = (i as f32 * 12. + 36.).to_radians();
+                let now = pt(12. + 8.5 * a.sin(), 12.5 - 8.5 * a.cos());
+                if i > 0 {
+                    p.line(last, now, 1.8 * k, ink);
+                }
+                last = now;
+            }
+        }
+        Icon::Sun => {
+            p.ring(center, 4.2 * k, 1.8 * k, ink);
+            for i in 0..8 {
+                let a = (i as f32 * 45.).to_radians();
+                let at = |r: f32| (12. + a.cos() * r, 12. + a.sin() * r);
+                segment(at(8.), at(10.));
+            }
+        }
+        Icon::Grip => {
+            for x in [9., 15.] {
+                for y in [5., 12., 19.] {
+                    p.dot(pt(x, y), 1.5 * k, ink);
+                }
+            }
+        }
+        Icon::Close => {
+            segment((5., 5.), (19., 19.));
+            segment((19., 5.), (5., 19.));
+        }
+        Icon::Arrow => path(&[(9., 5.), (16., 12.), (9., 19.)]),
         Icon::Capture(Mode::Region) => {
             path(&[(3., 8.), (3., 3.), (8., 3.)]);
             path(&[(16., 3.), (21., 3.), (21., 8.)]);

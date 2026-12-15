@@ -6,6 +6,8 @@ use crate::{
     storage::{Settings, save_png},
 };
 use anyhow::Result;
+const INK: u32 = 0x182b2a;
+const SUBTLE: u32 = 0x607270;
 
 // Render directly to an offscreen Windows bitmap. No desktop access, tray
 // registration, real settings or clipboard required by the visual smoke test.
@@ -75,7 +77,10 @@ fn sample() -> Result<Frame> {
 }
 
 #[test]
-fn panel_layout_and_shortcut_conflicts() -> Result<()> {
+fn panel_navigation_keycaps_and_recorder_are_independent() -> Result<()> {
+    use crate::{shortcuts::Recording, storage::Theme};
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+
     let mut c = Controls::default();
     let mut settings = Settings::default();
     settings.stats.saved = 42;
@@ -83,41 +88,90 @@ fn panel_layout_and_shortcut_conflicts() -> Result<()> {
     settings.stats.copied = 15;
     settings.stats.bytes = 19_432_120;
     settings.stats.by_mode = [23, 11, 6, 2];
-    for (name, dpi, bound) in [("panel", 1., true), ("panel-hidpi", 1.5, false)] {
+    let mut pending = Recording::new(Mode::Region);
+    pending.record(VK_F9.0, MOD_ALT.0);
+    for (name, page, dpi, theme) in [
+        ("panel", Page::Capture, 1., Theme::Dark),
+        ("panel-light", Page::Capture, 1., Theme::Light),
+        ("panel-hidpi", Page::Capture, 1.5, Theme::Dark),
+        ("shortcuts", Page::Shortcuts, 1., Theme::Dark),
+        ("shortcut-record", Page::Shortcuts, 1., Theme::Dark),
+        ("shortcut-light", Page::Shortcuts, 1.5, Theme::Light),
+        ("shortcut-empty", Page::Capture, 1., Theme::Dark),
+        ("statistics", Page::Stats, 1., Theme::Dark),
+        ("settings", Page::Settings, 1., Theme::Dark),
+        ("settings-light", Page::Settings, 1., Theme::Light),
+    ] {
+        settings.theme = theme;
+        let empty = Recording::new(Mode::Window);
+        let recording = match name {
+            "shortcut-record" | "shortcut-light" => Some(&pending),
+            "shortcut-empty" => Some(&empty),
+            _ => None,
+        };
         let panel = Panel {
+            page,
+            recording,
             settings: &settings,
             folder: r"C:\Users\Sam\Documents\SimpleScreenshot",
-            delay: if bound { 0 } else { 10 },
-            registered: [true, bound, true, true],
+            delay: if dpi == 1. { 0 } else { 10 },
+            registered: [true, dpi == 1., true, true],
             status: "",
         };
         let frame = render(name, PANEL_WIDTH, PANEL_HEIGHT, dpi, |p, _| {
             panel.draw(p, &mut c);
             Ok(())
         })?;
-        let i = (70. * dpi) as usize * frame.width() as usize + (70. * dpi) as usize;
-        assert_eq!(&frame.pixels()[i * 4..i * 4 + 4], &[0x62, 0x6f, 9, 255]);
-        assert_eq!(c.hit((80., 130.)), Some(Action::Capture(Mode::Region)));
-        assert_eq!(c.hit((537., 344.)), Some(Action::ToggleClipboard));
-        c.tab(true);
-        assert_eq!(c.focus, Some(Action::Quit));
+        if recording.is_some() {
+            assert!(c.hit((80., 110.)).is_none());
+            assert_eq!(
+                c.hit((547., 390.)),
+                if name == "shortcut-empty" {
+                    None
+                } else {
+                    Some(Action::ApplyShortcut)
+                }
+            );
+            assert_eq!(c.hit((170., 390.)), Some(Action::ClearShortcut));
+            continue;
+        }
+        let i = (97. * dpi) as usize * frame.width() as usize + (205. * dpi) as usize;
+        assert_eq!(c.hit((80., 110.)), Some(Action::Page(Page::Capture)));
+        assert_eq!(c.hit((80., 165.)), Some(Action::Page(Page::Shortcuts)));
+        match page {
+            Page::Capture => {
+                let [_, r, g, b] = theme.palette().button.to_be_bytes();
+                assert_eq!(&frame.pixels()[i * 4..i * 4 + 4], &[b, g, r, 255]);
+                assert_eq!(c.hit((270., 130.)), Some(Action::Capture(Mode::Region)));
+                assert_eq!(c.hit((670., 130.)), Some(Action::Shortcut(Mode::Region)));
+                assert_eq!(c.hit((225., 241.)), Some(Action::Capture(Mode::Window)));
+                assert_eq!(c.hit((660., 241.)), Some(Action::Shortcut(Mode::Window)));
+            }
+            Page::Stats => assert!(c.hit((510., 136.)).is_none()),
+            Page::Settings => assert_eq!(c.hit((669., 230.)), Some(Action::ToggleClipboard)),
+            Page::Shortcuts => {
+                assert_eq!(c.hit((279., 147.)), Some(Action::Shortcut(Mode::Region)))
+            }
+        }
+        // Every visible control can be reached by keyboard in both directions.
+        c.focus = None;
+        for (i, (_, action)) in c.targets.clone().iter().enumerate() {
+            c.tab(false);
+            assert_eq!(c.focus, Some(*action), "tab at {i}");
+        }
         c.tab(false);
-        assert_eq!(c.focus, Some(Action::Delay));
+        assert_eq!(c.focus, Some(Action::Page(Page::Capture)));
+        c.tab(true);
+        assert_eq!(c.focus, c.targets.last().map(|(_, a)| *a));
         c.focus = None;
     }
-    render("statistics", PANEL_WIDTH, PANEL_HEIGHT, 1., |p, _| {
-        draw_stats(p, &mut c, &settings.stats);
-        Ok(())
-    })?;
-    assert_eq!(c.hit((510., 36.)), Some(Action::Stats));
-    assert_eq!(c.hit((80., 130.)), None);
     Ok(())
 }
 
 #[test]
 fn preview_and_export_have_the_same_safe_pixels() -> Result<()> {
     let mut c = Controls::default();
-    let mut review = Review::new(Mode::Region, sample()?);
+    let mut review = Review::new(Mode::Screen, sample()?);
     review.editor.begin(Point::new(535, 13), 2);
     review.editor.extend(Point::new(689, 42));
     review.editor.commit();
@@ -126,15 +180,15 @@ fn preview_and_export_have_the_same_safe_pixels() -> Result<()> {
     review.editor.extend(Point::new(274, 252));
     review.editor.commit();
     let preview = render("editor", 920, 586, 1., |p, r| {
-        review.draw(p, &mut c, r, 1., true)
+        review.draw(p, &mut c, r, 1., true, Theme::Dark)
     })?;
     let select = Area::new(90, 149, 740, 350);
     assert_eq!(preview.crop(select)?.rgb(), review.editor.image().rgb());
     assert_eq!(c.hit((54., 29.)), Some(Action::Tool(Tool::SafeBlur)));
     assert_eq!(c.hit((879., 34.)), Some(Action::Save));
-    let mut review = Review::new(Mode::Region, sample()?);
+    let mut review = Review::new(Mode::Screen, sample()?);
     render("editor-compact", 570, 430, 1.25, |p, r| {
-        review.draw(p, &mut c, r, 1.25, false)
+        review.draw(p, &mut c, r, 1.25, false, Theme::Light)
     })?;
     Ok(())
 }
@@ -147,7 +201,7 @@ fn cached_preview_tracks_drag_reversal_cancel_undo_and_redo() -> Result<()> {
     let mut controls = Controls::default();
     let mut check = |review: &mut Review| -> Result<()> {
         p.paint(surface.dc, Area::new(0, 0, 920, 586), 1., |p, r| {
-            review.draw(p, &mut controls, r, 1., false)
+            review.draw(p, &mut controls, r, 1., false, Theme::Dark)
         })?;
         let frame = surface.frame()?.crop(Area::new(90, 149, 740, 350))?;
         assert!(frame.pixels() == review.editor.image().pixels());
@@ -184,23 +238,81 @@ fn cached_preview_tracks_drag_reversal_cancel_undo_and_redo() -> Result<()> {
 }
 
 #[test]
-fn selection_uses_frame_pixels_with_no_overlay_in_output() -> Result<()> {
-    let frame = sample()?;
+fn regional_tools_work_before_and_after_selection_and_export_only_the_crop() -> Result<()> {
+    let sample = sample()?;
+    let frame = render("", 1040, 620, 1., |p, _| {
+        p.clear(0xbcc5de);
+        p.polygon(
+            &[
+                (0., 400.),
+                (540., 0.),
+                (1040., 0.),
+                (1040., 300.),
+                (130., 620.),
+                (0., 620.),
+            ],
+            0x8596bd,
+        );
+        p.polygon(
+            &[(0., 575.), (1040., 250.), (1040., 620.), (0., 620.)],
+            0x596687,
+        );
+        p.tint(Rect::new(145., 177., 750., 364.), 11., 0x121320, 0.2);
+        p.draw_bitmap(&p.bitmap(&sample)?, Rect::new(150., 176., 740., 350.), true);
+        Ok(())
+    })?;
     let bounds = frame.bounds();
     let mut selector = Picker::new(
         Mode::Region,
         bounds,
         frame.clone(),
         vec![],
-        Point::new(30, 75),
+        Point::new(450, 215),
+        false,
     );
-    selector.anchor = Some(selector.point);
-    selector.move_to(Point::new(448, 290));
-    let before = frame.crop(selector.selection().unwrap())?;
-    render("selection", 740, 350, 1., |p, r| selector.draw(p, r, 1.))?;
-    assert_eq!(
-        before.rgb(),
-        selector.crop(selector.selection().unwrap())?.rgb()
-    );
+    let drag = |s: &mut Picker, a, b| {
+        assert!(s.begin(a, false));
+        s.move_to(b);
+        assert!(!s.end(b));
+    };
+    selector.action(Action::Tool(Tool::SafeBlur));
+    drag(&mut selector, Point::new(685, 189), Point::new(839, 218));
+    assert!(selector.export()?.is_none());
+    selector.action(Action::Select);
+    drag(&mut selector, Point::new(155, 182), Point::new(882, 519));
+    let area = selector.selection().unwrap();
+    let expected = Area::new(155, 182, 728, 338);
+    assert_eq!(area, expected);
+    selector.action(Action::Tool(Tool::Rectangle));
+    drag(&mut selector, Point::new(275, 370), Point::new(424, 428));
+    let mut controls = Controls::default();
+    let preview = render("selection", 1040, 620, 1., |p, screen| {
+        selector.draw(p, &mut controls, screen, Theme::Dark, false)
+    })?;
+    let crop = selector.export()?.unwrap();
+    assert!(crop.redacted());
+    assert!(preview.crop(area)?.rgb() == crop.image().rgb());
+    assert!(frame.crop(area)?.rgb() != crop.image().rgb());
+    for action in [
+        Action::Select,
+        Action::Save,
+        Action::SaveCopy,
+        Action::Cancel,
+        Action::Undo,
+        Action::MoveToolbar,
+    ] {
+        assert!(controls.anchor(action).is_some());
+    }
+    for tool in Tool::ALL {
+        assert!(controls.anchor(Action::Tool(tool)).is_some());
+    }
+    selector.action(Action::Undo);
+    selector.action(Action::Undo);
+    let restored = selector.export()?.unwrap();
+    assert!(!restored.redacted());
+    assert!(frame.crop(area)?.rgb() == restored.image().rgb());
+    selector.action(Action::Redo);
+    selector.action(Action::Redo);
+    assert!(selector.export()?.unwrap().image().rgb() == crop.image().rgb());
     Ok(())
 }

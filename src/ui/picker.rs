@@ -1,21 +1,66 @@
-use super::{DEEP, WHITE};
+use super::{Action, Controls, GOLD, WHITE, toolbar::Toolbar};
 use crate::{
     desktop::{self, WindowTarget},
+    editor::Editor,
     frame::{Area, Frame, Point},
+    native,
     paint::{Painter, Rect, strong},
-    storage::Mode,
+    storage::{Mode, Theme},
 };
 use anyhow::Result;
-use windows::Win32::Graphics::Direct2D::ID2D1Bitmap;
+use windows::{
+    Win32::{Graphics::Direct2D::ID2D1Bitmap, UI::WindowsAndMessaging::*},
+    core::PCWSTR,
+};
+
+// All gestures are relative to the original press, never the previous mouse
+// message. A clipped drag can return to its starting point without drift.
+#[derive(Clone, Copy)]
+enum Drag {
+    Crop {
+        start: Point,
+        previous: Option<Area>,
+    },
+    Adjust {
+        start: Point,
+        crop: Area,
+        x: i32,
+        y: i32,
+    },
+    Mark,
+    Window,
+    Toolbar {
+        offset: Point,
+        previous: Toolbar,
+    },
+}
+
+fn adjust_axis(start: i32, size: i32, delta: i32, edge: i32, limit: i32) -> (i32, i32) {
+    let end = start + size;
+    match edge {
+        -1 => {
+            let x = (start + delta).clamp(0, end - 1);
+            (x, end - x)
+        }
+        1 => (start, (size + delta).clamp(1, limit - start)),
+        _ => ((start + delta).clamp(0, limit - size), size),
+    }
+}
 
 pub struct Picker {
     pub mode: Mode,
-    pub bounds: Area,
-    frame: Frame,
+    bounds: Area,
+    editor: Editor,
     bitmap: Option<ID2D1Bitmap>,
     windows: Vec<WindowTarget>,
-    pub anchor: Option<Point>,
-    pub point: Point,
+    point: Point,
+    crop: Option<Area>,
+    select: bool,
+    quick_region: bool,
+    drag: Option<Drag>,
+    toolbar: Toolbar,
+    display: Area,
+    dpi: f32,
 }
 
 impl Picker {
@@ -25,20 +70,38 @@ impl Picker {
         frame: Frame,
         windows: Vec<WindowTarget>,
         cursor: Point,
+        quick_region: bool,
     ) -> Self {
-        Self {
+        let mut picker = Self {
             mode,
             bounds,
-            frame,
+            editor: Editor::new(frame),
             windows,
             bitmap: None,
-            anchor: None,
             point: bounds.local(bounds.clamp(cursor)),
-        }
+            crop: None,
+            select: true,
+            quick_region,
+            drag: None,
+            toolbar: Toolbar::default(),
+            display: Area::default(),
+            dpi: 1.,
+        };
+        picker.set_display();
+        picker
     }
 
-    pub fn move_to(&mut self, pos: Point) {
-        self.point = self.frame.bounds().clamp(pos);
+    fn set_display(&mut self) {
+        if self.display.contains(self.point) {
+            return;
+        }
+        let absolute = Point::new(self.bounds.x + self.point.x, self.bounds.y + self.point.y);
+        self.display = desktop::monitor(absolute)
+            .ok()
+            .and_then(|m| Area::from(m.rcMonitor).intersection(self.bounds))
+            .unwrap_or(self.bounds)
+            .translated(-self.bounds.x, -self.bounds.y);
+        self.dpi = native::monitor_scale(absolute);
     }
 
     pub fn target(&self) -> Option<&WindowTarget> {
@@ -49,67 +112,303 @@ impl Picker {
     }
 
     pub fn selection(&self) -> Option<Area> {
-        match self.mode {
-            Mode::Region => self
-                .anchor
-                .map(|start| Area::from_pixels(start, self.point)),
-            Mode::Window => self
-                .target()?
+        if self.mode == Mode::Window {
+            self.target()?
                 .bounds
                 .intersection(self.bounds)
-                .map(|r| r.translated(-self.bounds.x, -self.bounds.y)),
+                .map(|r| r.translated(-self.bounds.x, -self.bounds.y))
+        } else {
+            self.crop
+        }
+    }
+
+    pub fn export(&self) -> Result<Option<Editor>> {
+        // Never silently substitute the whole desktop for a missing selection.
+        self.crop.map(|r| self.editor.cropped(r)).transpose()
+    }
+
+    pub fn dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    pub fn action(&mut self, action: Action) {
+        if self.mode != Mode::Region || self.dragging() {
+            return;
+        }
+        match action {
+            Action::Select => self.select = true,
+            Action::Tool(_) => {
+                self.select = false;
+                self.editor.ui_action(action);
+            }
+            Action::SelectAll => {
+                self.crop = Some(self.editor.image().bounds());
+                self.select = true;
+            }
+            Action::ClearSelection => {
+                self.crop = None;
+                self.select = true;
+            }
+            Action::ToggleToolbar => {
+                self.toolbar.hidden = !self.toolbar.hidden;
+                if !self.toolbar.hidden {
+                    self.set_display();
+                }
+            }
+            _ => self.editor.ui_action(action),
+        }
+    }
+
+    pub fn nudge(&mut self, dx: i32, dy: i32) {
+        if !self.dragging()
+            && let Some(r) = &mut self.crop
+        {
+            let image = self.editor.image().bounds();
+            r.x = (r.x + dx).clamp(0, image.w - r.w);
+            r.y = (r.y + dy).clamp(0, image.h - r.h);
+        }
+    }
+
+    fn edges(&self, point: Point) -> Option<(i32, i32)> {
+        let r = self.crop?;
+        let pad = (6. * self.dpi) as i32;
+        let edge = |pos: i32, start: i32, len: i32| {
+            let d1 = pos - start;
+            let d2 = start + len - 1 - pos;
+            if d1.min(d2) < -pad {
+                return None;
+            }
+            // Keep the center of small regions available for moving.
+            let tolerance = pad.min(len / 4);
+            Some(if d1.min(d2) > tolerance {
+                0
+            } else if d1 < d2 {
+                -1
+            } else {
+                1
+            })
+        };
+        Some((edge(point.x, r.x, r.w)?, edge(point.y, r.y, r.h)?))
+    }
+
+    pub fn cursor(&self, point: Point) -> PCWSTR {
+        if self.mode == Mode::Window {
+            return IDC_HAND;
+        }
+        if matches!(self.drag, Some(Drag::Toolbar { .. })) {
+            return IDC_SIZEALL;
+        }
+        let edges = match self.drag {
+            Some(Drag::Adjust { x, y, .. }) => Some((x, y)),
+            None if self.select => self.edges(point),
             _ => None,
+        };
+        match edges {
+            Some((0, 0)) => IDC_SIZEALL,
+            Some((0, _)) => IDC_SIZENS,
+            Some((_, 0)) => IDC_SIZEWE,
+            Some((x, y)) if x == y => IDC_SIZENWSE,
+            Some(_) => IDC_SIZENESW,
+            None => IDC_CROSS,
         }
     }
 
-    pub fn crop(&self, area: Area) -> Result<Frame> {
-        self.frame.crop(area)
+    pub fn begin(&mut self, point: Point, grip: bool) -> bool {
+        if self.dragging() {
+            return false;
+        }
+        self.point = self.editor.image().bounds().clamp(point);
+        let start = self.point;
+        self.set_display();
+        self.drag = Some(if self.mode == Mode::Window {
+            if self.target().is_none() {
+                return false;
+            }
+            Drag::Window
+        } else if grip {
+            Drag::Toolbar {
+                offset: self.toolbar.offset(start),
+                previous: self.toolbar,
+            }
+        } else if self.toolbar.contains(start) {
+            return false;
+        } else if !self.select {
+            self.editor.begin(start, 2);
+            Drag::Mark
+        } else if let Some((x, y)) = self.edges(start) {
+            Drag::Adjust {
+                start,
+                crop: self.crop.unwrap(),
+                x,
+                y,
+            }
+        } else {
+            let previous = self.crop.replace(Area::from_pixels(start, start));
+            Drag::Crop { start, previous }
+        });
+        true
     }
 
-    pub fn draw(&mut self, p: &Painter, screen: Rect, dpi: f32) -> Result<()> {
-        if self.bitmap.is_none() {
-            self.bitmap = Some(p.bitmap(&self.frame)?);
+    pub fn move_to(&mut self, pos: Point) -> bool {
+        let image = self.editor.image().bounds();
+        let point = image.clamp(pos);
+        if point == self.point {
+            return false;
         }
+        self.point = point;
+        if self.dragging() || self.mode == Mode::Window {
+            self.set_display();
+        }
+        match self.drag {
+            Some(Drag::Crop { start, .. }) => self.crop = Some(Area::from_pixels(start, point)),
+            Some(Drag::Adjust { start, crop, x, y }) => {
+                let movement = (x, y) == (0, 0);
+                let dx = if x != 0 || movement {
+                    point.x - start.x
+                } else {
+                    0
+                };
+                let dy = if y != 0 || movement {
+                    point.y - start.y
+                } else {
+                    0
+                };
+                let (x, w) = adjust_axis(crop.x, crop.w, dx, x, image.w);
+                let (y, h) = adjust_axis(crop.y, crop.h, dy, y, image.h);
+                self.crop = Some(Area::new(x, y, w, h));
+            }
+            Some(Drag::Mark) => self.editor.extend(point),
+            Some(Drag::Toolbar { offset, .. }) => {
+                self.toolbar
+                    .place(Point::new(point.x - offset.x, point.y - offset.y));
+            }
+            _ if self.mode == Mode::Window => {}
+            _ => return self.select && self.crop.is_none(),
+        }
+        true
+    }
+
+    /// Only a new region or window selection can trigger a save on release.
+    /// Drawing, toolbar drags and crop adjustments never implicitly save.
+    pub fn end(&mut self, point: Point) -> bool {
+        self.move_to(point);
+        match self.drag.take() {
+            Some(Drag::Mark) => self.editor.commit(),
+            Some(Drag::Crop { start, previous }) if self.point == start => self.crop = previous,
+            Some(Drag::Crop { .. }) => return self.quick_region,
+            Some(Drag::Window) => return self.target().is_some(),
+            _ => {}
+        }
+        false
+    }
+
+    pub fn cancel_drag(&mut self) -> bool {
+        match self.drag.take() {
+            Some(Drag::Crop { previous, .. }) => self.crop = previous,
+            Some(Drag::Adjust { crop, .. }) => self.crop = Some(crop),
+            Some(Drag::Mark) => self.editor.cancel_mark(),
+            Some(Drag::Toolbar { previous, .. }) => self.toolbar = previous,
+            Some(_) => {}
+            None => return false,
+        }
+        true
+    }
+
+    pub fn draw(
+        &mut self,
+        p: &Painter,
+        c: &mut Controls,
+        screen: Rect,
+        theme: Theme,
+        copy: bool,
+    ) -> Result<()> {
+        c.start(theme);
+        let change = self.editor.take_changes();
+        let image = self.editor.image();
         if let Some(bitmap) = &self.bitmap {
-            p.draw_bitmap(bitmap, screen, true);
+            if let Some(area) = change {
+                p.update_bitmap(bitmap, image, area)?;
+            }
+        } else {
+            self.bitmap = Some(p.bitmap(image)?);
         }
+        p.draw_bitmap(self.bitmap.as_ref().unwrap(), screen, true);
         let area = self.selection();
-        let dim = |r| p.tint(r, 0., 0x06161a, 0.48);
+        let dim = |r| p.tint(r, 0., 0x090b16, 0.50);
         if let Some(area) = area {
             let r = Rect::from(area);
             dim(Rect::new(0., 0., screen.w, r.y));
             dim(Rect::new(0., r.bottom(), screen.w, screen.h - r.bottom()));
             dim(Rect::new(0., r.y, r.x, r.h));
             dim(Rect::new(r.right(), r.y, screen.w - r.right(), r.h));
-            p.border(r.inset(-1.5), 0., 3., DEEP);
-            p.border(r.inset(-0.5), 0., 1., 0x88ffe1);
-        } else {
+            p.border(r.inset(-1.5), 0., 3., 0x282331);
+            p.border(r.inset(-1.), 0., 2., GOLD);
+            if self.mode == Mode::Region && self.select && !self.dragging() {
+                let half = 4. * self.dpi;
+                for x in [r.x, r.center().0, r.right()] {
+                    for y in [r.y, r.center().1, r.bottom()] {
+                        if (x, y) != r.center() {
+                            let grip = Rect::new(x - half, y - half, half * 2., half * 2.);
+                            p.fill(grip, 2., GOLD);
+                            p.border(grip, 2., 1., 0x282331);
+                        }
+                    }
+                }
+            }
+        } else if self.select {
             dim(screen);
         }
-        let (x, y) = (self.point.x as f32, self.point.y as f32);
-        if self.mode == Mode::Region {
-            p.tint(Rect::new(x, 0., 1., screen.h), 0., WHITE, 0.58);
-            p.tint(Rect::new(0., y, screen.w, 1.), 0., WHITE, 0.58);
-        }
-        let (text, width) = if self.mode == Mode::Window {
-            match self.target() {
-                Some(t) => (format!("Click to capture   ·   {}", t.title), 365.),
-                None => ("Point to a window   ·   Esc cancels".to_owned(), 272.),
-            }
-        } else if let Some(r) = area {
-            (format!("{} × {} px", r.w, r.h), 164.)
+        if self.mode == Mode::Window {
+            let text = self
+                .target()
+                .map(|w| format!("Click to capture   ·   {}", w.title))
+                .unwrap_or_else(|| "Point to a window   ·   Esc cancels".into());
+            self.hint(p, &text, 360.);
         } else {
-            ("Drag to select a region   ·   Esc cancels".to_owned(), 301.)
-        };
+            if self.select && self.crop.is_none() && !self.dragging() {
+                p.tint(
+                    Rect::new(self.point.x as f32, 0., 1., screen.h),
+                    0.,
+                    WHITE,
+                    0.54,
+                );
+                p.tint(
+                    Rect::new(0., self.point.y as f32, screen.w, 1.),
+                    0.,
+                    WHITE,
+                    0.54,
+                );
+            }
+            if matches!(self.drag, Some(Drag::Adjust { .. } | Drag::Crop { .. }))
+                && let Some(r) = area
+            {
+                self.hint(p, &format!("{} × {} px", r.w, r.h), 144.);
+            }
+            if matches!(self.drag, None | Some(Drag::Toolbar { .. })) {
+                self.toolbar.draw(
+                    p,
+                    c,
+                    super::toolbar::State {
+                        editor: &self.editor,
+                        display: self.display,
+                        dpi: self.dpi,
+                        selection: self.crop,
+                        select: self.select,
+                        quick_region: self.quick_region,
+                        copy,
+                    },
+                );
+            }
+        }
+        c.finish(p);
+        Ok(())
+    }
 
-        // Keep the hint on the pointer's actual display even when the virtual
-        // desktop includes empty space between monitors.
-        let absolute = Point::new(self.bounds.x + self.point.x, self.bounds.y + self.point.y);
-        let monitor = desktop::monitor(absolute)
-            .map(|m| Area::from(m.rcMonitor))
-            .unwrap_or(self.bounds);
-        let display = Rect::from(monitor.translated(-self.bounds.x, -self.bounds.y));
-        let (w, h) = (width * dpi, 36. * dpi);
+    fn hint(&self, p: &Painter, text: &str, width: f32) {
+        let (x, y) = (self.point.x as f32, self.point.y as f32);
+        let display = Rect::from(self.display);
+        let dpi = self.dpi;
+        let (w, h) = ((width * dpi).min(display.w), 32. * dpi);
         let left = if x + w + 30. * dpi > display.right() {
             x - w - 20. * dpi
         } else {
@@ -121,14 +420,13 @@ impl Picker {
             y + 24. * dpi
         };
         let hint = Rect::new(left.max(display.x), top.max(display.y), w, h);
-        p.fill(hint, 7. * dpi, 0x102e2a);
+        p.fill(hint, 7. * dpi, 0x1b1b22);
         p.text(
             hint.inset(4. * dpi),
-            &text,
+            text,
             strong((13. * dpi).round() as u8).center(),
             WHITE,
         );
-        Ok(())
     }
 }
 
@@ -150,6 +448,7 @@ mod tests {
             Frame::from_bgra(150, 60, vec![0; 150 * 60 * 4]).unwrap(),
             vec![target(3, -50), target(2, -80)],
             Point::new(-45, 20),
+            false,
         );
         assert_eq!(picker.target().unwrap().handle, 3);
         assert_eq!(picker.selection(), Some(Area::new(50, 0, 60, 45)));
@@ -157,5 +456,163 @@ mod tests {
         assert_eq!(picker.target().unwrap().handle, 2);
         picker.move_to(Point::new(149, 59));
         assert!(picker.target().is_none());
+    }
+
+    fn demo(quick: bool) -> Picker {
+        let mut picker = Picker::new(
+            Mode::Region,
+            Area::new(-900, -40, 200, 120),
+            Frame::from_bgra(200, 120, vec![189; 200 * 120 * 4]).unwrap(),
+            vec![],
+            Point::new(-845, 17),
+            quick,
+        );
+        // Keep handle hit targets deterministic at all test host DPIs.
+        picker.display = picker.editor.image().bounds();
+        picker.dpi = 1.;
+        picker
+    }
+
+    fn drag(picker: &mut Picker, a: (i32, i32), b: (i32, i32)) -> bool {
+        assert!(picker.begin(Point::new(a.0, a.1), false));
+        picker.end(Point::new(b.0, b.1))
+    }
+
+    #[test]
+    fn quick_save_requires_a_fresh_nonempty_region_and_keeps_preselection_edits() {
+        let mut s = demo(true);
+        assert!(!drag(&mut s, (30, 60), (30, 60)));
+        assert!(s.export().unwrap().is_none());
+        s.action(Action::Tool(crate::editor::Tool::SafeBlur));
+        assert!(!drag(&mut s, (12, 10), (60, 48)));
+        assert!(s.export().unwrap().is_none());
+        assert!(s.begin(Point::new(0, 0), true));
+        assert!(!s.end(Point::new(12, 10)));
+        s.action(Action::Select);
+        assert!(drag(&mut s, (80, 80), (10, 10)));
+        let crop = s.export().unwrap().unwrap();
+        assert!(crop.redacted());
+        assert_eq!(crop.image().bounds(), Area::new(0, 0, 71, 71));
+        assert_ne!(crop.image().pixels()[0], 189);
+        assert!(!drag(&mut s, (80, 80), (94, 98)));
+        assert!(!drag(&mut s, (45, 40), (50, 40)));
+        assert!(!drag(&mut s, (195, 115), (195, 115)));
+        s.action(Action::ClearSelection);
+        assert!(s.export().unwrap().is_none());
+        s.action(Action::SelectAll);
+        assert_eq!(s.selection(), Some(Area::new(0, 0, 200, 120)));
+    }
+
+    #[test]
+    fn adjust_handles_clamp_to_image_without_drifting_or_moving_marks() {
+        let mut s = demo(false);
+        assert!(!drag(&mut s, (89, 69), (10, 20)));
+        let initial = Area::new(10, 20, 80, 50);
+        assert_eq!(s.selection(), Some(initial));
+        s.action(Action::Tool(crate::editor::Tool::SafeBlur));
+        drag(&mut s, (20, 25), (35, 40));
+        let edited = s.export().unwrap().unwrap();
+        assert!(edited.redacted());
+        s.action(Action::Select);
+        assert!(s.begin(Point::new(40, 40), false));
+        s.move_to(Point::new(999, 999));
+        assert_eq!(s.selection(), Some(Area::new(120, 70, 80, 50)));
+        assert!(!s.export().unwrap().unwrap().redacted());
+        s.move_to(Point::new(40, 40));
+        assert_eq!(s.selection(), Some(initial));
+        assert!(!s.end(Point::new(40, 40)));
+        assert!(s.export().unwrap().unwrap().image().rgb() == edited.image().rgb());
+        drag(&mut s, (89, 40), (999, 80));
+        assert_eq!(s.selection(), Some(Area::new(10, 20, 190, 50)));
+        drag(&mut s, (10, 20), (-100, -100));
+        assert_eq!(s.selection(), Some(Area::new(0, 0, 200, 70)));
+        s.nudge(1000, 1000);
+        assert_eq!(s.selection(), Some(Area::new(0, 50, 200, 70)));
+        s.nudge(-2, -6);
+        assert_eq!(s.selection(), Some(Area::new(0, 44, 200, 70)));
+        drag(&mut s, (100, 44), (120, 118));
+        assert_eq!(s.selection(), Some(Area::new(0, 113, 200, 1)));
+    }
+
+    #[test]
+    fn interrupted_drags_restore_previous_selection_and_pixels() {
+        let mut s = demo(false);
+        drag(&mut s, (25, 25), (124, 94));
+        let original = s.selection();
+        for start in [Point::new(60, 40), Point::new(25, 25), Point::new(180, 105)] {
+            assert!(s.begin(start, false));
+            s.move_to(Point::new(100, 88));
+            assert_ne!(s.selection(), original);
+            assert!(s.cancel_drag());
+            assert_eq!(s.selection(), original);
+        }
+        let before = s.export().unwrap().unwrap().image().rgb();
+        s.action(Action::Tool(crate::editor::Tool::SafeBlur));
+        assert!(s.begin(Point::new(10, 10), false));
+        s.move_to(Point::new(60, 44));
+        assert!(s.cancel_drag());
+        let restored = s.export().unwrap().unwrap();
+        assert_eq!(restored.image().rgb(), before);
+        assert!(!restored.redacted());
+        assert!(!s.cancel_drag());
+    }
+
+    #[test]
+    fn hiding_and_repositioning_tools_never_affects_the_screenshot() -> Result<()> {
+        let frame = Frame::from_bgra(960, 500, vec![85; 960 * 500 * 4])?;
+        let bounds = frame.bounds();
+        let mut picker = Picker::new(
+            Mode::Region,
+            bounds,
+            frame.clone(),
+            vec![],
+            Point::new(350, 145),
+            false,
+        );
+        picker.display = bounds;
+        picker.dpi = 1.25;
+        let mut controls = Controls::default();
+        let p = Painter::new()?;
+        let surface = desktop::Surface::new(960, 500)?;
+        let paint = |picker: &mut Picker, c: &mut Controls| {
+            p.paint(surface.dc, bounds, 1., |p, r| {
+                picker.draw(p, c, r, Theme::Dark, false)
+            })
+        };
+        paint(&mut picker, &mut controls)?;
+        assert!(
+            controls
+                .anchor(Action::Tool(crate::editor::Tool::SafeBlur))
+                .is_some()
+        );
+        assert!(controls.anchor(Action::Save).is_none());
+        let (x, y) = controls.anchor(Action::MoveToolbar).unwrap();
+        let grip = Point::new(x as i32 + 10, y as i32 - 10);
+        assert!(picker.begin(grip, true));
+        picker.move_to(Point::new(180, 347));
+        paint(&mut picker, &mut controls)?;
+        assert_ne!(controls.anchor(Action::MoveToolbar), Some((x, y)));
+        assert!(picker.cancel_drag());
+        paint(&mut picker, &mut controls)?;
+        assert_eq!(controls.anchor(Action::MoveToolbar), Some((x, y)));
+        picker.action(Action::SelectAll);
+        paint(&mut picker, &mut controls)?;
+        assert!(controls.anchor(Action::Save).is_some());
+        assert!(picker.export()?.unwrap().image().pixels() == frame.pixels());
+        picker.action(Action::ToggleToolbar);
+        paint(&mut picker, &mut controls)?;
+        assert!(controls.targets.is_empty());
+        picker.action(Action::Tool(crate::editor::Tool::SafeBlur));
+        assert!(picker.begin(grip, false));
+        picker.end(Point::new(grip.x + 52, grip.y + 10));
+        paint(&mut picker, &mut controls)?;
+        let final_crop = picker.export()?.unwrap();
+        assert!(final_crop.redacted());
+        assert!(surface.frame()?.pixels() == final_crop.image().pixels());
+        picker.action(Action::ToggleToolbar);
+        paint(&mut picker, &mut controls)?;
+        assert!(controls.anchor(Action::SaveCopy).is_some());
+        assert!(final_crop.image().pixels() == picker.export()?.unwrap().image().pixels());
+        Ok(())
     }
 }

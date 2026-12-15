@@ -7,6 +7,7 @@ mod frame;
 mod native;
 mod paint;
 mod shell;
+mod shortcuts;
 mod storage;
 mod ui;
 mod window_capture;

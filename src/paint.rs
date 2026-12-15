@@ -210,6 +210,30 @@ impl Painter {
         }
     }
 
+    pub fn polygon(&self, points: &[Pos], rgb: u32) {
+        let Some((&start, rest)) = points.split_first() else {
+            return;
+        };
+        unsafe {
+            let Ok(path) = self
+                .target
+                .GetFactory()
+                .and_then(|f| f.CreatePathGeometry())
+            else {
+                return;
+            };
+            let Ok(sink) = path.Open() else { return };
+            sink.BeginFigure(vector(start), D2D1_FIGURE_BEGIN_FILLED);
+            for &pt in rest {
+                sink.AddLine(vector(pt));
+            }
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_ok() {
+                self.target.FillGeometry(&path, self.ink(rgb, 1.), None);
+            }
+        }
+    }
+
     pub fn dot(&self, at: Pos, radius: f32, rgb: u32) {
         let circle = D2D1_ELLIPSE {
             point: vector(at),
@@ -268,6 +292,19 @@ impl Painter {
             self.fonts.borrow_mut().insert(style, format.clone());
             Ok(format)
         }
+    }
+
+    pub fn text_width(&self, value: &str, style: Font) -> f32 {
+        let text: Vec<_> = value.encode_utf16().collect();
+        let mut metrics = DWRITE_TEXT_METRICS::default();
+        if let Ok(format) = self.font(style) {
+            unsafe {
+                if let Ok(layout) = self.write.CreateTextLayout(&text, &format, 4096., 256.) {
+                    let _ = layout.GetMetrics(&mut metrics);
+                }
+            }
+        }
+        metrics.width.ceil()
     }
 
     pub fn text(&self, r: Rect, value: &str, style: Font, rgb: u32) {
