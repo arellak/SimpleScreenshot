@@ -59,6 +59,8 @@ pub struct Picker {
     crop: Option<Area>,
     select: bool,
     show_lens: bool,
+    // While Shift is held, each axis retains its unused quarter-pixels.
+    precision: Option<Point>,
     quick_region: bool,
     drag: Option<Drag>,
     toolbar: Toolbar,
@@ -85,6 +87,7 @@ impl Picker {
             crop: None,
             select: true,
             show_lens: true,
+            precision: None,
             quick_region,
             drag: None,
             toolbar: Toolbar::default(),
@@ -141,6 +144,43 @@ impl Picker {
 
     pub fn toggle_lens(&mut self) {
         self.show_lens = !self.show_lens;
+        self.precision = None;
+    }
+
+    pub fn set_precision(&mut self, shift: bool) -> bool {
+        let enabled = shift && self.lens_visible();
+        if self.precision.is_some() == enabled {
+            return false;
+        }
+        self.precision = enabled.then_some(Point::default());
+        true
+    }
+
+    /// The OS pointer is placed at the result after each move. Its resulting
+    /// zero-delta mouse message must leave the fractional motion intact.
+    pub fn pointer_motion(&mut self, input: Point) -> Point {
+        let Some(carry) = &mut self.precision else {
+            return input;
+        };
+        let step = |at: i32, to: i32, remainder: &mut i32| {
+            let delta = to - at + *remainder;
+            *remainder = delta % 4;
+            at + delta / 4
+        };
+        Point::new(
+            step(self.point.x, input.x, &mut carry.x),
+            step(self.point.y, input.y, &mut carry.y),
+        )
+    }
+
+    // A queued button message can still refer to the unadjusted mouse
+    // position. Click and release on the pixel shown by the magnifier.
+    pub fn pointer_position(&self, input: Point) -> Point {
+        if self.precision.is_some() {
+            self.point
+        } else {
+            input
+        }
     }
 
     pub fn action(&mut self, action: Action) {
@@ -151,6 +191,7 @@ impl Picker {
             Action::Select => self.select = true,
             Action::Tool(_) => {
                 self.select = false;
+                self.precision = None;
                 self.editor.ui_action(action);
             }
             Action::SelectAll => {
@@ -232,12 +273,16 @@ impl Picker {
         self.point = self.editor.image().bounds().clamp(point);
         let start = self.point;
         self.set_display();
+        if let Some(carry) = &mut self.precision {
+            *carry = Point::default();
+        }
         self.drag = Some(if self.mode == Mode::Window {
             if self.target().is_none() {
                 return false;
             }
             Drag::Window
         } else if grip {
+            self.precision = None;
             Drag::Toolbar {
                 offset: self.toolbar.offset(start),
                 previous: self.toolbar,
@@ -315,6 +360,7 @@ impl Picker {
     }
 
     pub fn cancel_drag(&mut self) -> bool {
+        self.precision = None;
         match self.drag.take() {
             Some(Drag::Crop { previous, .. }) => self.crop = previous,
             Some(Drag::Adjust { crop, .. }) => self.crop = Some(crop),

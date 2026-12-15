@@ -348,7 +348,14 @@ fn region_preview_centers_the_lens_on_the_pixel_under_the_crosshair() -> Result<
     let frame = calendar_desktop()?;
     let point = Point::new(418, 337);
     let expected = frame.crop(Area::new(point.x, point.y, 1, 1))?.rgb();
-    let mut picker = Picker::new(Mode::Region, frame.bounds(), frame, vec![], point, false);
+    let mut picker = Picker::new(
+        Mode::Region,
+        frame.bounds(),
+        frame.clone(),
+        vec![],
+        point,
+        false,
+    );
     let preview = render("magnifier", 1040, 620, 1., |p, r| {
         picker.draw(p, &mut Controls::default(), r, Theme::Dark, false)
     })?;
@@ -367,6 +374,19 @@ fn region_preview_centers_the_lens_on_the_pixel_under_the_crosshair() -> Result<
     assert_eq!(preview.crop(center)?.rgb(), expected);
     assert!(outline.x > point.x);
     assert!(picker.export()?.is_none());
+    picker.move_to(Point::new(520, 46));
+    assert!(!picker.set_precision(true), "Shift slowed the toolbar");
+
+    // The Shift indicator must leave the sampled pixel and crosshair in place.
+    let mut fine = Picker::new(Mode::Region, frame.bounds(), frame, vec![], point, false);
+    assert!(fine.set_precision(true));
+    let precision = render("precision", 1040, 620, 1., |p, r| {
+        fine.draw(p, &mut Controls::default(), r, Theme::Dark, false)
+    })?;
+    assert!(precision.pixels() != preview.pixels());
+    assert_eq!(precision.crop(center)?.rgb(), expected);
+    let aim = Area::new(point.x - 6, point.y - 6, 13, 13);
+    assert_eq!(precision.crop(aim)?.rgb(), preview.crop(aim)?.rgb());
     Ok(())
 }
 

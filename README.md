@@ -54,6 +54,8 @@ Memory use varies by machine. These figures exclude capture and editing, where i
 
 With **Select** active, a magnifier follows the pointer. The gold square marks the exact pixel under the crosshair. The lens shows a 15 × 15 pixel area at full brightness, including any edits. It flips at screen edges and shows the crop dimensions while you drag. Press **M** to hide or show it for this capture.
 
+**Hold Shift** while the magnifier is visible to move at a quarter of normal speed. A gold border appears around the lens. You can press or release Shift mid-drag to fine-tune a corner, move the crop or resize it. Releasing Shift restores normal speed.
+
 ![Region preview showing a redacted email address and a drawn rectangle on a sample calendar](docs/selection.png)
 
 You can also **edit first**. Choose Safe blur, line, rectangle or pen as soon as the toolbar appears. When you are ready, choose **Select** or press **V**, then drag to frame the result. The image stays on the desktop throughout. Only the pixels inside the final crop are exported.
@@ -91,6 +93,7 @@ Window mode captures the chosen window at the time you select it. It requires th
 | B, L, R, P | Safe blur, line, rectangle, pen |
 | V or S | Select or adjust a region |
 | M | Hide or show the magnifier for the current region capture |
+| Hold Shift while moving the mouse | Move at quarter speed when the magnifier is visible |
 | Arrow keys, Shift + arrows | Move the crop 1 or 10 pixels |
 | Delete | Clear the crop and keep the annotations |
 | Ctrl + A | Select all screens in the region preview |

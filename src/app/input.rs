@@ -82,6 +82,14 @@ impl App {
                 self.record_key(message, VIRTUAL_KEY(wp.0 as u16), lp.0 & (1 << 30) != 0)?;
             }
             WM_SYSCHAR if self.recording.is_some() => {}
+            WM_KEYDOWN | WM_KEYUP if hwnd == self.windows.picker && wp.0 == VK_SHIFT.0 as usize => {
+                if let Stage::Picking(picker) = &mut self.stage
+                    && picker
+                        .set_precision(message == WM_KEYDOWN && self.controls.pressed.is_none())
+                {
+                    native::redraw(hwnd);
+                }
+            }
             WM_KEYDOWN => self.key(hwnd, VIRTUAL_KEY(wp.0 as u16), lp.0 & (1 << 30) != 0)?,
             WM_RBUTTONDOWN if hwnd == self.windows.picker => self.cancel(),
             WM_LBUTTONDOWN | WM_MBUTTONDOWN => {
@@ -90,7 +98,7 @@ impl App {
             WM_LBUTTONUP | WM_MBUTTONUP => {
                 self.up(hwnd, native::unpack(lp.0), message == WM_MBUTTONUP)?
             }
-            WM_MOUSEMOVE => self.motion(hwnd, native::unpack(lp.0)),
+            WM_MOUSEMOVE => self.motion(hwnd, native::unpack(lp.0), wp.0 & native::MK_SHIFT != 0),
             native::MOUSE_LEAVE => {
                 if self.controls.hover.take().is_some() {
                     native::redraw(hwnd);
@@ -119,7 +127,7 @@ impl App {
                 }
             }
             WM_SETCURSOR if lp.0 as u16 == HTCLIENT as u16 => {
-                let point = native::mouse(hwnd).unwrap_or_default();
+                let point = self.pointer_position(hwnd, native::mouse(hwnd).unwrap_or_default());
                 let pos = self.logical(hwnd, point);
                 let cursor = match &self.stage {
                     _ if self.controls.hit(pos) == Some(Action::MoveToolbar) => IDC_SIZEALL,
@@ -147,7 +155,17 @@ impl App {
         (point.x as f32 / scale, point.y as f32 / scale)
     }
 
+    fn pointer_position(&self, hwnd: HWND, point: Point) -> Point {
+        if hwnd == self.windows.picker
+            && let Stage::Picking(picker) = &self.stage
+        {
+            return picker.pointer_position(point);
+        }
+        point
+    }
+
     fn down(&mut self, hwnd: HWND, point: Point, middle: bool) -> Result<()> {
+        let point = self.pointer_position(hwnd, point);
         self.controls.focus = None;
         let pos = self.logical(hwnd, point);
         let hit = self.controls.hit(pos);
@@ -176,7 +194,22 @@ impl App {
         Ok(())
     }
 
-    fn motion(&mut self, hwnd: HWND, point: Point) {
+    fn motion(&mut self, hwnd: HWND, mut point: Point, shift: bool) {
+        if hwnd == self.windows.picker
+            && let Stage::Picking(picker) = &mut self.stage
+        {
+            if picker.set_precision(shift && self.controls.pressed.is_none()) {
+                native::redraw(hwnd);
+            }
+            let target = picker.pointer_motion(point);
+            if target != point {
+                if native::position_pointer(hwnd, target).is_ok() {
+                    point = target;
+                } else {
+                    picker.set_precision(false);
+                }
+            }
+        }
         let pos = self.logical(hwnd, point);
         let hover = self.controls.hit(pos);
         if self.controls.hover != hover {
@@ -203,6 +236,7 @@ impl App {
         if unsafe { GetCapture() } != hwnd {
             return Ok(());
         }
+        let point = self.pointer_position(hwnd, point);
         native::release_mouse();
         let pos = self.logical(hwnd, point);
         if let Some(action) = self.controls.pressed.take() {

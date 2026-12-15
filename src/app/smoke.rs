@@ -447,7 +447,37 @@ fn run() -> Result<()> {
     println!("Region, safe blur, Enter and flattened PNG OK");
     ensure!(with_app(|app| app.hotkeys.registered[0]));
     region()?;
-    drag(picker, (40, 130), (510, 325));
+    // Switch speed in the middle of a real capture gesture on the sample.
+    // The Shift move covers 40 by 20 input pixels, then one normal pixel.
+    let point = |x: i32, y: i32| ((y << 16) | x) as isize;
+    let original = desktop::cursor()?;
+    send(picker, WM_LBUTTONDOWN, 1, point(40, 130));
+    send(picker, WM_MOUSEMOVE, 1, point(220, 180));
+    send(picker, WM_KEYDOWN, VK_SHIFT.0 as usize, 0);
+    send(picker, WM_MOUSEMOVE, 1 | native::MK_SHIFT, point(260, 200));
+    let slow = native::mouse(picker);
+    let crop = with_app(|app| match &app.stage {
+        Stage::Picking(s) => s.selection(),
+        _ => None,
+    });
+    send(picker, WM_KEYUP, VK_SHIFT.0 as usize, 0);
+    send(picker, WM_MOUSEMOVE, 1, point(231, 186));
+    send(picker, WM_LBUTTONUP, 0, point(231, 186));
+    unsafe { SetCursorPos(original.x, original.y)? };
+    ensure!(
+        crop == Some(Area::new(40, 130, 191, 56)),
+        "Shift crop was {crop:?}"
+    );
+    ensure!(
+        slow? == Point::new(230, 185),
+        "System pointer and lens diverged"
+    );
+    ensure!(
+        with_app(|app| matches!(&app.stage, Stage::Picking(s)
+        if s.selection() == Some(Area::new(40, 130, 192, 57)))),
+        "Shift release moved the crop"
+    );
+    println!("Shift precision, native cursor alignment and normal speed after release OK");
     draw(picker);
     send(picker, WM_KEYDOWN, VK_ESCAPE.0 as usize, 0);
     ensure!(with_app(|app| matches!(app.stage, Stage::Idle)));

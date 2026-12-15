@@ -28,6 +28,7 @@ const NAME: PCWSTR = w!("SimpleScreenshot");
 const ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
 pub const SHOW_PANEL: u32 = WM_APP + 2;
 pub const MOUSE_LEAVE: u32 = 0x02a3; // WM_MOUSELEAVE
+pub const MK_SHIFT: usize = 0x0004; // Shift state carried by WM_MOUSEMOVE
 thread_local! {
     pub(crate) static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
@@ -311,6 +312,18 @@ pub fn mouse(hwnd: HWND) -> Result<Point> {
         ScreenToClient(hwnd, &mut p).ok()?;
     }
     Ok(Point::new(p.x, p.y))
+}
+
+pub fn position_pointer(hwnd: HWND, point: Point) -> Result<()> {
+    let mut pos = POINT {
+        x: point.x,
+        y: point.y,
+    };
+    unsafe {
+        ClientToScreen(hwnd, &mut pos).ok()?;
+        SetCursorPos(pos.x, pos.y)?;
+    }
+    Ok(())
 }
 
 pub fn screen_pos(hwnd: HWND, pos: Pos, scale: f32) -> Result<Point> {

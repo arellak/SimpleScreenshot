@@ -331,10 +331,10 @@ impl Toolbar {
                     r.w, r.h
                 )
             } else if state.quick_region {
-                "Annotate first    ·    Drag to save on release    ·    M to toggle lens    ·    Esc to cancel"
+                "Drag to save on release   ·   Hold Shift for precision   ·   M to toggle lens   ·   Esc to cancel"
                     .into()
             } else {
-                "Drag to select or choose a tool    ·    M to toggle lens    ·    H to hide tools    ·    Esc to cancel".into()
+                "Drag to select   ·   Hold Shift for precision   ·   M to toggle lens   ·   H to hide tools   ·   Esc to cancel".into()
             };
             p.text(
                 rect(8., 54., WIDTH - 16., 35.),
