@@ -1,0 +1,3 @@
+# Bundle the MSVC runtime so the portable executable only needs Windows DLLs.
+[target.'cfg(target_env = "msvc")']
+rustflags = ["-C", "target-feature=+crt-static"]

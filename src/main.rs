@@ -1,0 +1,19 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod app;
+mod desktop;
+mod editor;
+mod frame;
+mod native;
+mod paint;
+mod shell;
+mod storage;
+mod ui;
+mod window_capture;
+
+fn main() {
+    if let Err(error) = native::run() {
+        shell::error(None, &format!("{error:#}"));
+        std::process::exit(1);
+    }
+}
