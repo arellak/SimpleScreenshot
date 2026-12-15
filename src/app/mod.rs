@@ -9,7 +9,7 @@ use crate::{
     frame::{Area, Frame, Point},
     native::{self, Windows},
     paint::Painter,
-    shell::{self, Hotkeys, Tray},
+    shell::{self, Hotkeys},
     shortcuts::Recording,
     storage::{self, Mode, Saved, Settings},
     ui::{Controls, Page, Panel, Picker, Review},
@@ -71,8 +71,9 @@ struct WriteResult {
 }
 
 pub struct App {
-    // Drop the icon and unregister shortcuts while the owner window is valid.
-    tray: Tray,
+    // The resident owns the icon throughout a UI session.
+    tray_owner: HWND,
+    quit: bool,
     hotkeys: Hotkeys,
     pub windows: Windows,
     stage: Stage,
@@ -90,21 +91,27 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(windows: Windows, settings_file: PathBuf) -> Result<Self> {
+    pub fn new(
+        windows: Windows,
+        settings_file: PathBuf,
+        attach: impl FnOnce(HWND) -> Result<(HWND, bool, u32)>,
+    ) -> Result<Self> {
         let settings = Settings::load(&settings_file)?;
         windows.set_theme(settings.theme);
         let folder_label = Self::folder_label(&settings);
         let mut hotkeys = Hotkeys::new(windows.panel);
+        // Keep the resident's shortcuts live during disk and shell lookups.
+        // Attachment transfers them and queues the first request.
+        let (tray_owner, tray_ready, delay) = attach(windows.panel)?;
         hotkeys.set(settings.shortcuts);
-        let tray = Tray::new(windows.panel, windows.icon);
-        let tray_ready = tray.install();
         let status = if tray_ready {
             String::new()
         } else {
             "Tray unavailable. Closing the window quits the app.".into()
         };
         Ok(Self {
-            tray,
+            tray_owner,
+            quit: false,
             hotkeys,
             windows,
             settings,
@@ -112,14 +119,20 @@ impl App {
             folder_label,
             tray_ready,
             status,
-            painter: Some(Painter::new()?),
+            painter: None,
             controls: Controls::default(),
             stage: Stage::Idle,
-            delay: 0,
+            delay,
             restore_panel: false,
             page: Page::Capture,
             recording: None,
         })
+    }
+
+    pub fn finished(&self) -> Option<(HWND, u32, bool)> {
+        let idle = matches!(self.stage, Stage::Idle)
+            && !unsafe { IsWindowVisible(self.windows.panel).as_bool() };
+        (self.quit || idle).then_some((self.tray_owner, self.delay, self.quit))
     }
 
     fn folder_label(settings: &Settings) -> String {
@@ -131,6 +144,10 @@ impl App {
 
     fn draw(&mut self, hwnd: HWND) -> Result<()> {
         native::paint(hwnd, |dc, area| {
+            // Validate stale paint messages without recreating a hidden surface.
+            if !unsafe { IsWindowVisible(hwnd).as_bool() } {
+                return Ok(());
+            }
             let scale = self.windows.scale(hwnd);
             if self.painter.is_none() {
                 self.painter = Some(Painter::new()?);
@@ -210,6 +227,13 @@ impl App {
         }
     }
 
+    fn hide_panel(&mut self) {
+        native::hide(self.windows.panel);
+        self.page = Page::Capture;
+        self.controls = Controls::default();
+        self.painter = None;
+    }
+
     fn request_capture(&mut self, mode: Mode) -> Result<()> {
         if !matches!(self.stage, Stage::Idle) || self.recording.is_some() {
             return Ok(());
@@ -218,12 +242,10 @@ impl App {
         self.restore_panel =
             unsafe { IsWindowVisible(panel).as_bool() && !IsIconic(panel).as_bool() };
         self.status.clear();
-        self.page = Page::Capture;
         // A user may bind plain B, Enter, Ctrl+C, etc. Release the global
         // bindings so local editing commands still work during the capture.
         self.hotkeys.clear();
-        self.controls = Controls::default();
-        native::hide(panel);
+        self.hide_panel();
         self.stage = Stage::Waiting(mode);
         if self.delay > 0 {
             unsafe {
@@ -300,6 +322,7 @@ impl App {
         self.start_timer(WORK_TIMER, 32)?;
         native::hide(self.windows.picker);
         self.stage = Stage::Window(thread::spawn(move || window_capture::capture(&target)));
+        self.painter = None;
         Ok(())
     }
 
@@ -362,6 +385,8 @@ impl App {
     }
 
     fn save(&mut self, mode: Mode, document: Document, copy: bool) -> Result<()> {
+        // The worker needs only the document, not the full preview surface.
+        self.painter = None;
         let folder = self.settings.destination();
         if let Err(err) = self.start_timer(WORK_TIMER, 32) {
             self.edit(document.review(mode))?;
@@ -446,7 +471,7 @@ impl App {
         };
         self.status = format!("{title}  ·  {filename}");
         if !self.restore_panel {
-            self.tray.notify(title, &filename);
+            shell::Tray::notify(self.tray_owner, title, &filename);
         }
         self.finish();
         copy.with_context(|| {

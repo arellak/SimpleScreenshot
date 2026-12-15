@@ -5,22 +5,24 @@ use crate::{
     desktop,
     frame::{Area, Point},
     paint::Pos,
+    resident,
+    shell::TRAY_MESSAGE,
     storage::Theme,
     ui::{PANEL_HEIGHT, PANEL_WIDTH},
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::Result;
 use std::cell::RefCell;
 use windows::{
     Win32::{
         Foundation::*,
         Graphics::{Dwm::*, Gdi::*},
-        System::{Com::*, LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
+        System::{Com::*, LibraryLoader::GetModuleHandleW},
         UI::{HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::{HSTRING, PCWSTR, w},
 };
 
-const CLASS: PCWSTR = w!("SimpleScreenshot.Main.9CCAC5A2");
+const CLASS: PCWSTR = w!("SimpleScreenshot.Session.9CCAC5A2");
 const NAME: PCWSTR = w!("SimpleScreenshot");
 // MAKEINTRESOURCEW(1) selects the icon group from app.rc.
 const ICON: PCWSTR = PCWSTR(std::ptr::without_provenance(1));
@@ -34,28 +36,27 @@ pub struct Windows {
     pub panel: HWND,
     pub editor: HWND,
     pub picker: HWND,
-    pub icon: HICON,
-    pub taskbar_created: u32,
+}
+
+pub fn icon(instance: HINSTANCE, metric: SYSTEM_METRICS_INDEX) -> Result<HICON> {
+    unsafe {
+        let pixels = GetSystemMetrics(metric);
+        let handle = LoadImageW(Some(instance), ICON, IMAGE_ICON, pixels, pixels, LR_SHARED)?;
+        Ok(HICON(handle.0))
+    }
 }
 
 impl Windows {
     pub fn create() -> Result<Self> {
         unsafe {
             let instance: HINSTANCE = GetModuleHandleW(None)?.into();
-            let load = |metric| -> Result<HICON> {
-                let pixels = GetSystemMetrics(metric);
-                let handle =
-                    LoadImageW(Some(instance), ICON, IMAGE_ICON, pixels, pixels, LR_SHARED)?;
-                Ok(HICON(handle.0))
-            };
-            let icon = load(SM_CXSMICON)?;
             let class = WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 style: CS_HREDRAW | CS_VREDRAW,
                 lpfnWndProc: Some(procedure),
                 hInstance: instance,
-                hIcon: load(SM_CXICON)?,
-                hIconSm: icon,
+                hIcon: icon(instance, SM_CXICON)?,
+                hIconSm: icon(instance, SM_CXSMICON)?,
                 hCursor: LoadCursorW(None, IDC_ARROW)?,
                 lpszClassName: CLASS,
                 ..Default::default()
@@ -99,13 +100,10 @@ impl Windows {
                 dwm_attribute(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, 1);
             }
             dwm_attribute(picker, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND.0);
-            let taskbar_created = RegisterWindowMessageW(w!("TaskbarCreated"));
             let windows = Self {
                 panel,
                 editor,
                 picker,
-                icon,
-                taskbar_created,
             };
             center(panel, PANEL_WIDTH, PANEL_HEIGHT)?;
             Ok(windows)
@@ -433,40 +431,49 @@ unsafe extern "system" fn procedure(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
 pub fn run() -> Result<()> {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        let guard = CreateMutexW(None, false, w!("Local\\SimpleScreenshot.9CCAC5A2"))?;
-        if GetLastError() == ERROR_ALREADY_EXISTS {
-            let _ = CloseHandle(guard);
-            let panel = FindWindowW(CLASS, NAME).context("SimpleScreenshot is already starting")?;
-            PostMessageW(Some(panel), SHOW_PANEL, WPARAM(0), LPARAM(0))?;
-            return Ok(());
-        }
-        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
-        let result = message_loop();
-        CoUninitialize();
-        let _ = CloseHandle(guard);
-        result
     }
+    if std::env::args_os().nth(1).as_deref() != Some(std::ffi::OsStr::new(resident::SESSION_ARG)) {
+        return resident::run();
+    }
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()?;
+    }
+    let result = message_loop();
+    APP.with(|slot| slot.take());
+    unsafe {
+        CoUninitialize();
+    }
+    result
 }
 
 fn message_loop() -> Result<()> {
-    let app = App::new(Windows::create()?, crate::storage::Settings::file()?)?;
-    let panel = app.windows.panel;
+    let windows = Windows::create()?;
+    let panel = windows.panel;
+    let app = App::new(windows, crate::storage::Settings::file()?, resident::attach)?;
     APP.with(|slot| slot.replace(Some(app)));
-    show(panel);
     let mut msg = MSG::default();
-    let status = unsafe {
-        loop {
-            let n = GetMessageW(&mut msg, None, 0, 0).0;
-            if n <= 0 {
-                break n;
+    let mut started = false;
+    loop {
+        // Drain queued clicks before exiting. PeekMessage also dispatches sent
+        // messages (such as a synchronous WM_CLOSE) even when it returns false.
+        if unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+            if msg.message == WM_QUIT {
+                return Ok(());
             }
-            let _ = TranslateMessage(&msg);
-            DispatchMessageW(&msg);
+            started |=
+                msg.hwnd == panel && matches!(msg.message, SHOW_PANEL | WM_HOTKEY | TRAY_MESSAGE);
+            unsafe {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        } else if started
+            && let Some((host, delay, quit)) = APP.with(|slot| slot.borrow().as_ref()?.finished())
+        {
+            return resident::detach(host, panel, delay, quit);
+        } else {
+            unsafe { WaitMessage()? }
         }
-    };
-    APP.with(|slot| slot.take());
-    ensure!(status == 0, "The Windows message loop stopped unexpectedly");
-    Ok(())
+    }
 }
 
 #[cfg(test)]

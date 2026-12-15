@@ -28,8 +28,8 @@ impl App {
         lp: LPARAM,
     ) -> Result<Option<LRESULT>> {
         let panel = self.windows.panel;
-        if message != 0 && message == self.windows.taskbar_created && hwnd == panel {
-            self.tray_ready = self.tray.install();
+        if message == crate::resident::TRAY_CHANGED && hwnd == panel {
+            self.tray_ready = wp.0 != 0;
             if !self.tray_ready {
                 self.show();
             }
@@ -37,12 +37,10 @@ impl App {
         }
         match message {
             WM_PAINT => self.draw(hwnd)?,
-            WM_CLOSE if hwnd == panel => {
+            WM_CLOSE if hwnd == panel && matches!(self.stage, Stage::Idle) => {
                 self.cancel_recording();
                 if self.tray_ready {
-                    self.page = Page::Capture;
-                    self.controls = Default::default();
-                    native::hide(panel);
+                    self.hide_panel();
                 } else {
                     self.command(Action::Quit)?;
                 }
@@ -275,7 +273,7 @@ impl App {
                     native::redraw(hwnd);
                 }
                 Stage::Idle if self.page != Page::Capture => self.command(Action::Back)?,
-                Stage::Idle if self.tray_ready => native::hide(self.windows.panel),
+                Stage::Idle if self.tray_ready => self.hide_panel(),
                 _ => self.cancel(),
             }
             return Ok(());

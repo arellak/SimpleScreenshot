@@ -131,17 +131,17 @@ impl Tray {
         Self { hwnd, icon }
     }
 
-    fn data(&self) -> NOTIFYICONDATAW {
+    fn data(hwnd: HWND) -> NOTIFYICONDATAW {
         NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
-            hWnd: self.hwnd,
+            hWnd: hwnd,
             uID: 1,
             ..Default::default()
         }
     }
 
     pub fn install(&self) -> bool {
-        let mut data = self.data();
+        let mut data = Self::data(self.hwnd);
         data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
         data.hIcon = self.icon;
         data.uCallbackMessage = TRAY_MESSAGE;
@@ -155,8 +155,8 @@ impl Tray {
         }
     }
 
-    pub fn notify(&self, title: &str, message: &str) {
-        let mut data = self.data();
+    pub fn notify(owner: HWND, title: &str, message: &str) {
+        let mut data = Self::data(owner);
         data.uFlags = NIF_INFO;
         data.dwInfoFlags = NIIF_INFO | NIIF_NOSOUND | NIIF_RESPECT_QUIET_TIME;
         write_wide(&mut data.szInfoTitle, title);
@@ -170,7 +170,7 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe {
-            let _ = Shell_NotifyIconW(NIM_DELETE, &self.data());
+            let _ = Shell_NotifyIconW(NIM_DELETE, &Self::data(self.hwnd));
         }
     }
 }

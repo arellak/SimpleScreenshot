@@ -6,6 +6,7 @@ mod editor;
 mod frame;
 mod native;
 mod paint;
+mod resident;
 mod shell;
 mod shortcuts;
 mod storage;

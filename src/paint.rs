@@ -1,16 +1,18 @@
-//! Small Direct2D / DirectWrite drawing layer. All UI coordinates are logical
+//! Small Direct2D / GDI drawing layer. All UI coordinates are logical
 //! pixels. The desktop picker uses a scale of one for pixel-exact selection.
+mod text;
+
 use crate::frame::{Area, Frame};
 use anyhow::Result;
-use std::{cell::RefCell, collections::HashMap};
+use std::cell::RefCell;
+use text::Text;
 use windows::{
     Win32::Graphics::{
         Direct2D::{Common::*, *},
-        DirectWrite::*,
         Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM,
         Gdi::HDC,
     },
-    core::w,
+    core::Interface,
 };
 use windows_numerics::Vector2;
 
@@ -126,8 +128,7 @@ fn vector((x, y): Pos) -> Vector2 {
 pub struct Painter {
     target: ID2D1DCRenderTarget,
     brush: ID2D1SolidColorBrush,
-    write: IDWriteFactory,
-    fonts: RefCell<HashMap<Font, IDWriteTextFormat>>,
+    text: RefCell<Text>,
 }
 
 impl Painter {
@@ -137,15 +138,15 @@ impl Painter {
             let target = factory.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
                 r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
                 pixelFormat: FORMAT,
+                usage: D2D1_RENDER_TARGET_USAGE_GDI_COMPATIBLE,
                 ..Default::default()
             })?;
             let brush = target.CreateSolidColorBrush(&color(0, 1.), None)?;
-            let write = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
+            let text = RefCell::new(Text::new(target.cast()?)?);
             Ok(Self {
                 target,
                 brush,
-                write,
-                fonts: RefCell::default(),
+                text,
             })
         }
     }
@@ -158,6 +159,7 @@ impl Painter {
         draw: impl FnOnce(&Self, Rect) -> Result<T>,
     ) -> Result<T> {
         let bounds = Rect::new(0., 0., area.w as f32 / scale, area.h as f32 / scale);
+        self.text.borrow_mut().set_scale(scale);
         unsafe {
             self.target.BindDC(dc, &area.into())?;
             self.target.SetDpi(96. * scale, 96. * scale);
@@ -265,76 +267,13 @@ impl Painter {
         }
     }
 
-    fn font(&self, style: Font) -> Result<IDWriteTextFormat> {
-        if let Some(fmt) = self.fonts.borrow().get(&style) {
-            return Ok(fmt.clone());
-        }
-        unsafe {
-            let weight = if style.strong {
-                DWRITE_FONT_WEIGHT_SEMI_BOLD
-            } else {
-                DWRITE_FONT_WEIGHT_NORMAL
-            };
-            let format = self.write.CreateTextFormat(
-                if style.monospace {
-                    w!("Consolas")
-                } else {
-                    w!("Segoe UI")
-                },
-                None,
-                weight,
-                DWRITE_FONT_STYLE_NORMAL,
-                DWRITE_FONT_STRETCH_NORMAL,
-                f32::from(style.size),
-                w!("en-us"),
-            )?;
-            format.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
-            format.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
-            if style.center {
-                format.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
-            }
-            let ellipsis = self.write.CreateEllipsisTrimmingSign(&format)?;
-            let trim = DWRITE_TRIMMING {
-                granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER,
-                // Preserve the last directory when a Windows path is long.
-                delimiter: u32::from(b'\\'),
-                delimiterCount: 1,
-            };
-            format.SetTrimming(&trim, &ellipsis)?;
-            self.fonts.borrow_mut().insert(style, format.clone());
-            Ok(format)
-        }
-    }
-
     pub fn text_width(&self, value: &str, style: Font) -> f32 {
-        let text: Vec<_> = value.encode_utf16().collect();
-        let mut metrics = DWRITE_TEXT_METRICS::default();
-        if let Ok(format) = self.font(style) {
-            unsafe {
-                if let Ok(layout) = self.write.CreateTextLayout(&text, &format, 4096., 256.) {
-                    let _ = layout.GetMetrics(&mut metrics);
-                }
-            }
-        }
-        metrics.width.ceil()
+        self.text.borrow_mut().width(value, style)
     }
 
     pub fn text(&self, r: Rect, value: &str, style: Font, rgb: u32) {
-        if r.w <= 0. || r.h <= 0. || value.is_empty() {
-            return;
-        }
-        if let Ok(format) = self.font(style) {
-            let text: Vec<_> = value.encode_utf16().collect();
-            unsafe {
-                self.target.DrawText(
-                    &text,
-                    &format,
-                    &r.raw(),
-                    self.ink(rgb, 1.),
-                    D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                    DWRITE_MEASURING_MODE_NATURAL,
-                );
-            }
+        if r.w > 0. && r.h > 0. && !value.is_empty() {
+            self.text.borrow_mut().draw(r, value, style, rgb);
         }
     }
 

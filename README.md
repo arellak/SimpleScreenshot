@@ -1,16 +1,54 @@
 # SimpleScreenshot
 
-A small Rust screenshot app for Windows. Capture a region, one window, a display or the entire desktop. Redact and draw before saving. Screenshots are saved locally as PNGs. There is no uploader, account or telemetry.
+[![Latest release](https://img.shields.io/github/v/release/arellak/SimpleScreenshot?logo=github&label=Release)](https://github.com/arellak/SimpleScreenshot/releases/latest)
+[![Idle RAM on Windows 11](https://img.shields.io/badge/Idle%20RAM-1.1%20MiB-ffcf68)](#benchmarks)
+[![GitHub stars](https://img.shields.io/github/stars/arellak/SimpleScreenshot?style=flat&logo=github&label=Stars)](https://github.com/arellak/SimpleScreenshot/stargazers)
+[![Downloads](https://img.shields.io/github/downloads/arellak/SimpleScreenshot/total?logo=windows&label=Downloads)](https://github.com/arellak/SimpleScreenshot/releases)
+[![Monthly commits](https://img.shields.io/github/commit-activity/m/arellak/SimpleScreenshot?label=Commits)](https://github.com/arellak/SimpleScreenshot/commits/master)
+[![Open issues](https://img.shields.io/github/issues/arellak/SimpleScreenshot?label=Issues)](https://github.com/arellak/SimpleScreenshot/issues)
+[![License](https://img.shields.io/github/license/arellak/SimpleScreenshot?label=License)](LICENSE)
+
+SimpleScreenshot is a portable screenshot app for Windows, written in Rust. Capture a region, window, display or the entire desktop. Draw or redact directly on the frozen screen, then save a local PNG. The app has no uploader, accounts or telemetry.
+
+**[Download for Windows x64](https://github.com/arellak/SimpleScreenshot/releases/latest)** · [Get started](#get-started) · [Benchmarks](#benchmarks) · [Shortcuts](#global-shortcuts)
 
 ![Dark capture panel with editable shortcuts](docs/panel.png)
 
 ## Get started
 
-1. Run `simple-screenshot.exe` on 64-bit Windows. The portable build needs no installer. **Upgrading?** Right-click the old tray icon and choose **Quit SimpleScreenshot** first. A second launch brings the running instance to the front.
-2. Press **Ctrl + Shift + 1**. The desktop freezes and the editing toolbar appears immediately.
+1. Run `simple-screenshot.exe` on 64-bit Windows. It starts in the system tray and needs no installer. **Upgrading?** Right-click the old tray icon and choose **Quit SimpleScreenshot** first.
+2. Press **Ctrl + Shift + 1**. The desktop freezes and the editing toolbar appears.
 3. Drag a region. Press **B** and drag over anything private, or choose another tool. Press **Enter** to save. **Esc** discards the capture.
 
-Close the panel to leave the app in the system tray. Left-click the icon to reopen it. Right-click for capture modes, saving options, shortcuts, settings, statistics and **Quit SimpleScreenshot**.
+Left-click the tray icon or run the executable again to open the panel. If the icon is hidden, expand the notification area next to the clock. Right-click the icon for capture modes, saving options, shortcuts, settings, statistics and **Quit SimpleScreenshot**.
+
+Closing the panel leaves just the tray icon and global shortcuts running. A second process from the same executable handles menus, captures and editing on demand. It exits when you return to the tray, after any pending save finishes. If Windows cannot create the tray icon, the panel opens on startup and closing it quits the app.
+
+## Benchmarks
+
+After closing the panel, SimpleScreenshot 0.2.2 used **1.10 MiB of private RAM**, down from 7.36 MiB in 0.2.1. That’s **85% less** while the tray icon and global shortcuts stay active.
+
+[![Private RAM on Windows 11. In the tray, v0.2.2 used 1.10 MiB versus 7.36 MiB in v0.2.1. With the panel open, it used 5.18 MiB versus 7.36 MiB.](docs/benchmarks.svg)](docs/benchmarks.svg)
+
+<details>
+<summary>Measurements and test method</summary>
+
+| Memory usage | v0.2.1 | v0.2.2 | Reduction |
+| --- | ---: | ---: | ---: |
+| Private RAM in the tray | 7.36 MiB | 1.10 MiB | 85.0% |
+| Private RAM with the panel open | 7.36 MiB | 5.18 MiB | 29.6% |
+| Private commit in the tray | 12.38 MiB | 1.55 MiB | 87.5% |
+| Total working set in the tray | 27.45 MiB | 10.09 MiB | 63.3% |
+
+These are medians of five launches per version on one Windows 11 x64 PC (build 26300) on 15 December 2026. Both versions were built in release mode with Rust 1.100.1, with a separate instance ID and the same temporary settings and four shortcuts. Runs alternated between versions.
+
+We measured the private working set one second after the panel appeared, counting both processes in 0.2.2. We closed the panel, waited for the UI process to exit in 0.2.2 and took the tray measurements five seconds later. In 0.2.1 the panel stayed in memory. Percentages use unrounded values.
+
+Private RAM counts physical pages exclusive to the app. The total working set includes shared pages too. Private commit includes allocations that may be outside physical RAM. The rows overlap, so don’t add them together.
+
+Memory use varies by machine. These figures exclude capture and editing, where image size and the number of displays matter. Run the [tray test](#build-and-test) to check your own PC.
+
+</details>
 
 ## Region capture
 
@@ -90,15 +128,21 @@ cargo clippy --locked --all-targets -- -D warnings
 cargo test --locked
 ```
 
-The executable is `target\release\simple-screenshot.exe`. The app uses Win32 for the tray and shortcuts, GDI for screen copies, Windows Graphics Capture for individual windows and Direct2D for the interface.
+The executable is `target\release\simple-screenshot.exe`. The app uses Win32 for the tray and shortcuts, GDI for screen copies and text, Windows Graphics Capture for individual windows and Direct2D for the interface graphics.
 
 From a repository checkout, run `.\scripts\package.ps1` to build the x64 ZIP in `target`. It includes the executable, guide, source and license notices.
 
-Two additional tests are opt-in. The first uses a separate, noninteractive [Windows window station](https://learn.microsoft.com/en-us/windows/win32/winstation/window-stations) to isolate the clipboard. The second briefly opens the test UI, checks its own window, and saves generated samples in a temporary directory.
+Three additional tests are opt-in. The first uses a separate, noninteractive [Windows window station](https://learn.microsoft.com/en-us/windows/win32/winstation/window-stations) to isolate the clipboard. The second briefly opens the test UI, checks its own window, and saves generated samples in a temporary directory.
 
 ```powershell
 cargo test --locked shell::clipboard_test::isolated_clipboard -- --ignored --nocapture
 cargo test --locked app::smoke::desktop_roundtrip -- --ignored --nocapture --test-threads=1
+```
+
+For the tray test, quit any running copy of SimpleScreenshot first. This test starts the release executable, opens and closes several UI sessions and reports memory use in MiB. Compare the tray's private working set (RAM used exclusively by that process) before and after each session. The total working set also counts shared pages. The test uses the current shortcut preferences without changing them or taking screenshots.
+
+```powershell
+cargo test --locked --release --test tray -- --ignored --nocapture --test-threads=1
 ```
 
 Set `SIMPLE_SCREENSHOT_PREVIEWS=1` when running the UI tests to render sample views into `target\previews`.

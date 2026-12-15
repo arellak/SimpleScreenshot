@@ -254,9 +254,7 @@ impl App {
                     })?;
                     self.windows.set_theme(self.settings.theme);
                 }
-                Action::Quit => unsafe {
-                    PostQuitMessage(0);
-                },
+                Action::Quit => self.quit = true,
                 _ => {}
             }
             native::redraw(self.windows.panel);

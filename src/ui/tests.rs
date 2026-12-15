@@ -77,6 +77,63 @@ fn sample() -> Result<Frame> {
 }
 
 #[test]
+fn text_metrics_include_spaces_and_follow_the_current_surface_dpi() -> Result<()> {
+    let p = Painter::new()?;
+    let surface = Surface::new(480, 128)?;
+    for scale in [1., 1.5, 1.25, 1.75, 2., 0.8, 1.] {
+        p.paint(surface.dc, Area::new(0, 0, 480, 128), scale, |p, _| {
+            let font = crate::paint::monospace(15);
+            let cell = p.text_width("M", font);
+            assert!(cell > 0.);
+            assert!((p.text_width("M M ", font) - 4. * cell).abs() < 0.1);
+            // Screen-space advances must agree with the pixels DrawText uses.
+            assert!((cell * scale - (cell * scale).round()).abs() < 0.01);
+            assert!(
+                p.text_width(&delay_label(10), crate::paint::strong(13)) <= panel::DELAY_TEXT.w
+            );
+            Ok(())
+        })?;
+    }
+    Ok(())
+}
+
+#[test]
+fn labels_respect_overlays_alignment_and_literal_ampersands() -> Result<()> {
+    let frame = render("", 160, 90, 1.5, |p, _| {
+        p.clear(0);
+        p.text(Rect::new(0., 0., 160., 30.), "Covered", regular(16), WHITE);
+        p.fill(Rect::new(0., 0., 160., 30.), 0., 0);
+        p.text(
+            Rect::new(40., 30., 80., 30.),
+            "&",
+            strong(18).center(),
+            WHITE,
+        );
+        p.text(
+            Rect::new(40., 60., 80., 30.),
+            r"C:\Long & wide\folder\résumé",
+            regular(16),
+            WHITE,
+        );
+        Ok(())
+    })?;
+    let ink = |x, y, w, h| -> Result<bool> {
+        Ok(frame
+            .crop(Area::new(x, y, w, h))?
+            .rgb()
+            .iter()
+            .any(|&v| v > 32))
+    };
+    assert!(!ink(0, 0, 240, 45)?);
+    assert!(ink(105, 50, 30, 35)?);
+    assert!(!ink(0, 45, 95, 45)?);
+    assert!(ink(60, 90, 120, 45)?);
+    assert!(!ink(0, 90, 60, 45)?);
+    assert!(!ink(180, 90, 60, 45)?);
+    Ok(())
+}
+
+#[test]
 fn panel_navigation_keycaps_and_recorder_are_independent() -> Result<()> {
     use crate::{shortcuts::Recording, storage::Theme};
     use windows::Win32::UI::Input::KeyboardAndMouse::*;

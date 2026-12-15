@@ -91,11 +91,19 @@ fn run() -> Result<()> {
     .store(&file)?;
     let windows = Windows::create()?;
     let (panel, picker, editor) = (windows.panel, windows.picker, windows.editor);
-    let app = App::new(windows, file.clone())?;
+    let instance = unsafe { windows::Win32::System::LibraryLoader::GetModuleHandleW(None)? };
+    let icon = shell::Tray::new(panel, native::icon(instance.into(), SM_CXSMICON)?);
+    let app = App::new(windows, file.clone(), |hwnd| Ok((hwnd, icon.install(), 0)))?;
+    ensure!(
+        app.painter.is_none(),
+        "Created a renderer before the first paint"
+    );
     let tray = app.tray_ready;
     APP.with(|slot| slot.replace(Some(app)));
     native::show(panel);
     draw(panel);
+    ensure!(with_app(|app| app.finished().is_none()));
+    ensure!(with_app(|app| app.painter.is_some()), "Panel did not paint");
     let scale = with_app(|app| app.windows.scale(panel));
     let click = |x: f32, y: f32| {
         let pt = ((x * scale).round() as i32, (y * scale).round() as i32);
@@ -233,17 +241,29 @@ fn run() -> Result<()> {
     );
 
     if tray {
-        send(panel, WM_CLOSE, 0, 0);
-        ensure!(
-            !unsafe { IsWindowVisible(panel) }.as_bool(),
-            "Close to tray failed"
-        );
-        send(panel, TRAY_MESSAGE, 0, NIN_SELECT as isize);
-        ensure!(
-            unsafe { IsWindowVisible(panel) }.as_bool(),
-            "Tray restore failed"
-        );
-        draw(panel);
+        for (msg, key) in [(WM_CLOSE, 0), (WM_KEYDOWN, VK_ESCAPE.0 as usize)] {
+            send(panel, msg, key, 0);
+            ensure!(
+                !unsafe { IsWindowVisible(panel) }.as_bool(),
+                "Close to tray failed"
+            );
+            ensure!(with_app(|app| app.finished().is_some()));
+            send(panel, WM_PAINT, 0, 0);
+            ensure!(
+                with_app(|app| app.painter.is_none()),
+                "Hidden panel kept graphics resources"
+            );
+            send(panel, TRAY_MESSAGE, 0, NIN_SELECT as isize);
+            ensure!(
+                unsafe { IsWindowVisible(panel) }.as_bool(),
+                "Tray restore failed"
+            );
+            draw(panel);
+            ensure!(
+                with_app(|app| app.painter.is_some()),
+                "Panel did not repaint"
+            );
+        }
     }
 
     // Only read a small flat patch inside the app's own Region button. No
@@ -317,9 +337,14 @@ fn run() -> Result<()> {
     with_app(|app| app.delay = 5);
     send(panel, WM_HOTKEY, 1, 0);
     ensure!(
+        with_app(|app| app.painter.is_none()),
+        "Countdown retained the panel renderer"
+    );
+    ensure!(
         with_app(|app| matches!(app.stage, Stage::Waiting(Mode::Region))),
         "Region hotkey failed"
     );
+    ensure!(with_app(|app| app.finished().is_none()));
     send(panel, WM_HOTKEY, ESCAPE_HOTKEY as usize, 0);
     ensure!(
         with_app(|app| matches!(app.stage, Stage::Idle)),

@@ -1,6 +1,6 @@
 [package]
 name = "simple-screenshot"
-version = "0.2.1"
+version = "0.2.2"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/arellak/SimpleScreenshot"
@@ -24,7 +24,6 @@ windows = { version = "0.62", features = [
     "Win32_Graphics_Direct2D_Common",
     "Win32_Graphics_Direct3D",
     "Win32_Graphics_Direct3D11",
-    "Win32_Graphics_DirectWrite",
     "Win32_Graphics_Dwm",
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
@@ -48,7 +47,7 @@ windows = { version = "0.62", features = [
 find-msvc-tools = "0.1"
 
 [dev-dependencies]
-windows = { version = "0.62", features = ["Win32_System_StationsAndDesktops"] }
+windows = { version = "0.62", features = ["Win32_System_ProcessStatus", "Win32_System_StationsAndDesktops"] }
 
 [profile.release]
 lto = "thin"

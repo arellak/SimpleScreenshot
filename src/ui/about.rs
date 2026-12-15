@@ -4,7 +4,7 @@ use super::{
     panel::{LEFT, WIDTH},
 };
 use crate::{
-    paint::{Painter, Rect, monospace, regular, strong},
+    paint::{Font, Painter, Rect, monospace, regular, strong},
     storage::{APP_NAME, Mode},
 };
 use std::sync::LazyLock;
@@ -15,6 +15,22 @@ const LICENSE: &str = include_str!("../../LICENSE");
 static LINES: LazyLock<Vec<&str>> = LazyLock::new(|| LICENSE.lines().collect());
 const VISIBLE: usize = 17;
 const LINE_WIDTH: f32 = 648.;
+
+fn license_font(p: &Painter) -> Font {
+    // GDI rounds the cell width to whole pixels at each DPI. Fit the widest
+    // line in the entire document so the font stays the same while scrolling.
+    static LONGEST: LazyLock<&str> = LazyLock::new(|| {
+        LICENSE
+            .lines()
+            .max_by_key(|line| line.len())
+            .unwrap_or_default()
+    });
+    (11..=15)
+        .rev()
+        .map(monospace)
+        .find(|&font| p.text_width(*LONGEST, font) <= LINE_WIDTH)
+        .unwrap_or_else(|| monospace(10))
+}
 
 impl Page {
     pub const LICENSE_STEP: i32 = VISIBLE as i32;
@@ -163,11 +179,12 @@ pub(super) fn license(p: &Painter, c: &mut Controls, start: usize) {
     let body = Rect::new(24., 68., 692., 368.);
     p.fill(body, 12., t.card);
     p.border(body.inset(0.5), 12., 1., t.line);
+    let font = license_font(p);
     for (i, line) in LINES.iter().skip(start).take(VISIBLE).enumerate() {
         p.text(
             Rect::new(46., 82. + 20. * i as f32, LINE_WIDTH, 20.),
             line,
-            monospace(15),
+            font,
             t.ink,
         );
     }
@@ -217,12 +234,21 @@ mod tests {
 
     #[test]
     fn full_license_fits_without_trimming() -> anyhow::Result<()> {
+        use crate::{desktop::Surface, frame::Area};
+
         let p = Painter::new()?;
-        for line in LINES.iter() {
-            assert!(
-                p.text_width(line, monospace(15)) <= LINE_WIDTH,
-                "Clipped license line {line}"
-            );
+        let surface = Surface::new(32, 32)?;
+        for dpi in [0.8, 1., 1.25, 1.5, 1.75, 2., 2.25, 2.5, 3.] {
+            p.paint(surface.dc, Area::new(0, 0, 32, 32), dpi, |p, _| {
+                let font = license_font(p);
+                for line in LINES.iter() {
+                    assert!(
+                        p.text_width(line, font) <= LINE_WIDTH,
+                        "Clipped license line at {dpi}x, {line}"
+                    );
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }

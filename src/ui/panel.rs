@@ -15,6 +15,7 @@ pub const PANEL_WIDTH: i32 = 740;
 pub const PANEL_HEIGHT: i32 = 504;
 pub(super) const LEFT: f32 = 194.;
 pub(super) const WIDTH: f32 = 518.;
+pub(super) const DELAY_TEXT: Rect = Rect::new(599., 23., 82., 36.);
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Page {
@@ -149,17 +150,12 @@ impl Panel<'_> {
 
     fn capture(&self, p: &Painter, c: &mut Controls) {
         let t = c.colors;
-        let timer = Rect::new(578., 23., 134., 36.);
+        let timer = Rect::new(563., 23., 149., 36.);
         let hover = c.add(timer, Action::Delay);
         p.fill(timer, 8., if hover { t.raised } else { t.card });
         p.border(timer.inset(0.5), 8., 1., t.line);
-        icon(p, Icon::Timer, (597., 41.), 17., t.muted);
-        p.text(
-            Rect::new(614., 23., 75., 36.),
-            &delay_label(self.delay),
-            strong(13),
-            t.ink,
-        );
+        icon(p, Icon::Timer, (582., 41.), 17., t.muted);
+        p.text(DELAY_TEXT, &delay_label(self.delay), strong(13), t.ink);
         icon(p, Icon::Down, (692., 41.), 15., t.muted);
 
         let group = Rect::new(LEFT, 205., WIDTH, 234.);
