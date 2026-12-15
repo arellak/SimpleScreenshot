@@ -3,8 +3,6 @@
 [![Latest release](https://img.shields.io/github/v/release/arellak/SimpleScreenshot?logo=github&label=Release)](https://github.com/arellak/SimpleScreenshot/releases/latest)
 [![Idle RAM on Windows 11](https://img.shields.io/badge/Idle%20RAM-1.1%20MiB-ffcf68)](#benchmarks)
 [![GitHub stars](https://img.shields.io/github/stars/arellak/SimpleScreenshot?style=flat&logo=github&label=Stars)](https://github.com/arellak/SimpleScreenshot/stargazers)
-[![Downloads](https://img.shields.io/github/downloads/arellak/SimpleScreenshot/total?logo=windows&label=Downloads)](https://github.com/arellak/SimpleScreenshot/releases)
-[![Monthly commits](https://img.shields.io/github/commit-activity/m/arellak/SimpleScreenshot?label=Commits)](https://github.com/arellak/SimpleScreenshot/commits/master)
 [![Open issues](https://img.shields.io/github/issues/arellak/SimpleScreenshot?label=Issues)](https://github.com/arellak/SimpleScreenshot/issues)
 [![License](https://img.shields.io/github/license/arellak/SimpleScreenshot?label=License)](LICENSE)
 
