@@ -346,4 +346,16 @@ impl Painter {
                 .DrawBitmap(bitmap, Some(&destination.raw()), 1., interpolation, None);
         }
     }
+
+    pub fn draw_pixels(&self, bitmap: &ID2D1Bitmap, source: Area, destination: Rect) {
+        unsafe {
+            self.target.DrawBitmap(
+                bitmap,
+                Some(&destination.raw()),
+                1.,
+                D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR,
+                Some(&Rect::from(source).raw()),
+            );
+        }
+    }
 }

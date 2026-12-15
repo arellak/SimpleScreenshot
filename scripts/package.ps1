@@ -36,7 +36,7 @@ try {
                 [void][System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$absolute,$entry)
             }
             Add-ScreenshotPackageFile $exe 'simple-screenshot.exe'
-            foreach ($path in @('README.md','LICENSE','docs/benchmarks.svg','docs/panel.png','docs/panel-light.png','docs/shortcut-record.png','docs/selection.png','docs/editor.png','docs/settings.png','docs/statistics.png','docs/about.png')) {
+            foreach ($path in @('README.md','LICENSE','docs/benchmarks.svg','docs/panel.png','docs/panel-light.png','docs/shortcut-record.png','docs/magnifier.png','docs/selection.png','docs/editor.png','docs/settings.png','docs/statistics.png','docs/about.png')) {
                 Add-ScreenshotPackageFile $path $path
             }
             foreach ($path in @('Cargo.toml','Cargo.lock','app.rc','build.rs','.cargo/config.toml','LICENSE')) {

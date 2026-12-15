@@ -32,8 +32,13 @@ pub(super) struct State<'a> {
 }
 
 impl Toolbar {
+    pub fn visible_bounds(&self) -> Option<Rect> {
+        (!self.hidden).then_some(self.bounds)
+    }
+
     pub fn contains(&self, point: Point) -> bool {
-        !self.hidden && self.bounds.contains((point.x as f32, point.y as f32))
+        self.visible_bounds()
+            .is_some_and(|r| r.contains((point.x as f32, point.y as f32)))
     }
 
     pub fn offset(&self, point: Point) -> Point {
@@ -254,7 +259,7 @@ impl Toolbar {
                 "Select   ·   V      /      Release a new selection to save immediately"
             }
             Some(Action::Select) => {
-                "Select or resize   ·   V      /      Select all screens   ·   Ctrl+A"
+                "Select or resize   ·   V      /      Magnifier   ·   M      /      Select all   ·   Ctrl+A"
             }
             Some(Action::Tool(Tool::SafeBlur)) => {
                 "Safe blur   ·   B      /      Replaces every pixel you cover"
@@ -326,10 +331,10 @@ impl Toolbar {
                     r.w, r.h
                 )
             } else if state.quick_region {
-                "Annotate first    ·    Drag to select and save on release    ·    Esc to cancel"
+                "Annotate first    ·    Drag to save on release    ·    M to toggle lens    ·    Esc to cancel"
                     .into()
             } else {
-                "Drag to select or choose a tool first     ·     H to hide tools     ·     Esc to cancel".into()
+                "Drag to select or choose a tool    ·    M to toggle lens    ·    H to hide tools    ·    Esc to cancel".into()
             };
             p.text(
                 rect(8., 54., WIDTH - 16., 35.),

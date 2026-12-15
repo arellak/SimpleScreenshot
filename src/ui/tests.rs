@@ -318,10 +318,9 @@ fn cached_preview_tracks_drag_reversal_cancel_undo_and_redo() -> Result<()> {
     Ok(())
 }
 
-#[test]
-fn regional_tools_work_before_and_after_selection_and_export_only_the_crop() -> Result<()> {
+fn calendar_desktop() -> Result<Frame> {
     let sample = sample()?;
-    let frame = render("", 1040, 620, 1., |p, _| {
+    render("", 1040, 620, 1., |p, _| {
         p.clear(0xbcc5de);
         p.polygon(
             &[
@@ -341,7 +340,39 @@ fn regional_tools_work_before_and_after_selection_and_export_only_the_crop() -> 
         p.tint(Rect::new(145., 177., 750., 364.), 11., 0x121320, 0.2);
         p.draw_bitmap(&p.bitmap(&sample)?, Rect::new(150., 176., 740., 350.), true);
         Ok(())
+    })
+}
+
+#[test]
+fn region_preview_centers_the_lens_on_the_pixel_under_the_crosshair() -> Result<()> {
+    let frame = calendar_desktop()?;
+    let point = Point::new(418, 337);
+    let expected = frame.crop(Area::new(point.x, point.y, 1, 1))?.rgb();
+    let mut picker = Picker::new(Mode::Region, frame.bounds(), frame, vec![], point, false);
+    let preview = render("magnifier", 1040, 620, 1., |p, r| {
+        picker.draw(p, &mut Controls::default(), r, Theme::Dark, false)
     })?;
+    // Locate the gold marker away from the toolbar without assuming a host DPI.
+    let outline = preview
+        .pixels()
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .enumerate()
+        .filter(|(i, pixel)| i / 1040 > 180 && **pixel == [0x68, 0xcf, 0xff, 255])
+        .map(|(i, _)| Area::new((i % 1040) as i32, (i / 1040) as i32, 1, 1))
+        .reduce(Area::union)
+        .expect("missing cursor pixel outline");
+    let center = Area::new(outline.x + outline.w / 2, outline.y + outline.h / 2, 1, 1);
+    assert_eq!(preview.crop(center)?.rgb(), expected);
+    assert!(outline.x > point.x);
+    assert!(picker.export()?.is_none());
+    Ok(())
+}
+
+#[test]
+fn regional_tools_work_before_and_after_selection_and_export_only_the_crop() -> Result<()> {
+    let frame = calendar_desktop()?;
     let bounds = frame.bounds();
     let mut selector = Picker::new(
         Mode::Region,

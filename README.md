@@ -50,12 +50,16 @@ Memory use varies by machine. These figures exclude capture and editing, where i
 
 ## Region capture
 
+![Region selector with a magnified pixel grid beside the crosshair](docs/magnifier.png)
+
+With **Select** active, a magnifier follows the pointer. The gold square marks the exact pixel under the crosshair. The lens shows a 15 × 15 pixel area at full brightness, including any edits. It flips at screen edges and shows the crop dimensions while you drag. Press **M** to hide or show it for this capture.
+
 ![Region preview showing a redacted email address and a drawn rectangle on a sample calendar](docs/selection.png)
 
 You can also **edit first**. Choose Safe blur, line, rectangle or pen as soon as the toolbar appears. When you are ready, choose **Select** or press **V**, then drag to frame the result. The image stays on the desktop throughout. Only the pixels inside the final crop are exported.
 
 - **Adjust the crop** with Select. Drag inside to move it, drag a handle to resize, or start a new region outside the current one. Annotations stay on the original screen coordinates. You can select across displays.
-- **Move the toolbar** by its dotted grip, or press **H** to hide or show it. The toolbar disappears while you drag. Guides, handles and the toolbar stay out of the saved image.
+- **Move the toolbar** by its dotted grip, or press **H** to hide or show it. The toolbar disappears while you drag. The magnifier, guides, handles and toolbar stay out of the saved image and clipboard.
 - **Save on release** is optional. Enable **Settings → Save region on release** to annotate first and save the instant you release a new selection. Drawing a stroke does not save. Leave it off for a chance to edit and resize after selecting.
 - **No region selected?** Enter returns to Select. Use **Ctrl + A** to deliberately select the entire virtual desktop.
 
@@ -86,6 +90,7 @@ Window mode captures the chosen window at the time you select it. It requires th
 | --- | --- |
 | B, L, R, P | Safe blur, line, rectangle, pen |
 | V or S | Select or adjust a region |
+| M | Hide or show the magnifier for the current region capture |
 | Arrow keys, Shift + arrows | Move the crop 1 or 10 pixels |
 | Delete | Clear the crop and keep the annotations |
 | Ctrl + A | Select all screens in the region preview |

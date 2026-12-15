@@ -397,6 +397,21 @@ fn run() -> Result<()> {
         "Region must remain in the selector after release"
     );
     ensure!(!unsafe { IsWindowVisible(editor) }.as_bool());
+    // Hovering over a finished selection only needs repainting when the
+    // magnifier is following the pointer. The shortcut leaves the crop intact.
+    for (x, follows) in [(240, false), (241, true)] {
+        send(picker, WM_KEYDOWN, VK_M.0 as usize, 0);
+        draw(picker);
+        ensure!(
+            with_app(|app| match &mut app.stage {
+                Stage::Picking(s) =>
+                    s.move_to(Point::new(x, 189)) == follows
+                        && s.selection() == Some(Area::new(30, 115, 581, 232)),
+                _ => false,
+            }),
+            "Magnifier shortcut"
+        );
+    }
     send(picker, WM_KEYDOWN, VK_R.0 as usize, 0);
     drag(picker, (175, 153), (450, 310));
     draw(picker);

@@ -279,6 +279,11 @@ impl App {
             return Ok(());
         }
         if let Stage::Picking(picker) = &mut self.stage {
+            if picker.mode == Mode::Region && key == VK_M && !ctrl && !repeated {
+                picker.toggle_lens();
+                native::redraw(hwnd);
+                return Ok(());
+            }
             if picker.dragging() {
                 return Ok(());
             }

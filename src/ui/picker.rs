@@ -1,3 +1,5 @@
+mod lens;
+
 use super::{Action, Controls, GOLD, WHITE, toolbar::Toolbar};
 use crate::{
     desktop::{self, WindowTarget},
@@ -56,6 +58,7 @@ pub struct Picker {
     point: Point,
     crop: Option<Area>,
     select: bool,
+    show_lens: bool,
     quick_region: bool,
     drag: Option<Drag>,
     toolbar: Toolbar,
@@ -81,6 +84,7 @@ impl Picker {
             point: bounds.local(bounds.clamp(cursor)),
             crop: None,
             select: true,
+            show_lens: true,
             quick_region,
             drag: None,
             toolbar: Toolbar::default(),
@@ -91,17 +95,21 @@ impl Picker {
         picker
     }
 
-    fn set_display(&mut self) {
+    fn cursor_display(&self) -> (Area, f32) {
         if self.display.contains(self.point) {
-            return;
+            return (self.display, self.dpi);
         }
         let absolute = Point::new(self.bounds.x + self.point.x, self.bounds.y + self.point.y);
-        self.display = desktop::monitor(absolute)
+        let display = desktop::monitor(absolute)
             .ok()
             .and_then(|m| Area::from(m.rcMonitor).intersection(self.bounds))
             .unwrap_or(self.bounds)
             .translated(-self.bounds.x, -self.bounds.y);
-        self.dpi = native::monitor_scale(absolute);
+        (display, native::monitor_scale(absolute))
+    }
+
+    fn set_display(&mut self) {
+        (self.display, self.dpi) = self.cursor_display();
     }
 
     pub fn target(&self) -> Option<&WindowTarget> {
@@ -129,6 +137,10 @@ impl Picker {
 
     pub fn dragging(&self) -> bool {
         self.drag.is_some()
+    }
+
+    pub fn toggle_lens(&mut self) {
+        self.show_lens = !self.show_lens;
     }
 
     pub fn action(&mut self, action: Action) {
@@ -283,7 +295,7 @@ impl Picker {
                     .place(Point::new(point.x - offset.x, point.y - offset.y));
             }
             _ if self.mode == Mode::Window => {}
-            _ => return self.select && self.crop.is_none(),
+            _ => return self.select && (self.crop.is_none() || self.show_lens),
         }
         true
     }
@@ -332,9 +344,10 @@ impl Picker {
         } else {
             self.bitmap = Some(p.bitmap(image)?);
         }
-        p.draw_bitmap(self.bitmap.as_ref().unwrap(), screen, true);
+        let bitmap = self.bitmap.as_ref().unwrap();
+        p.draw_bitmap(bitmap, screen, true);
         let area = self.selection();
-        let dim = |r| p.tint(r, 0., 0x090b16, 0.50);
+        let dim = |r| p.tint(r, 0., 0x090b16, 0.20);
         if let Some(area) = area {
             let r = Rect::from(area);
             dim(Rect::new(0., 0., screen.w, r.y));
@@ -379,11 +392,6 @@ impl Picker {
                     0.54,
                 );
             }
-            if matches!(self.drag, Some(Drag::Adjust { .. } | Drag::Crop { .. }))
-                && let Some(r) = area
-            {
-                self.hint(p, &format!("{} × {} px", r.w, r.h), 144.);
-            }
             if matches!(self.drag, None | Some(Drag::Toolbar { .. })) {
                 self.toolbar.draw(
                     p,
@@ -398,6 +406,9 @@ impl Picker {
                         copy,
                     },
                 );
+            }
+            if self.select {
+                self.draw_lens(p, bitmap, theme);
             }
         }
         c.finish(p);
@@ -433,6 +444,146 @@ impl Picker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picker_keeps_the_background_legible_and_the_selection_untinted() -> Result<()> {
+        let frame = Frame::from_bgra(800, 520, vec![200; 800 * 520 * 4])?;
+        let bounds = frame.bounds();
+        let painter = Painter::new()?;
+        let surface = desktop::Surface::new(800, 520)?;
+        for mode in [Mode::Region, Mode::Window] {
+            let mut picker = Picker::new(
+                mode,
+                bounds,
+                frame.clone(),
+                vec![WindowTarget {
+                    handle: 1,
+                    process: 1,
+                    title: "Test".into(),
+                    bounds: Area::new(100, 150, 500, 300),
+                }],
+                Point::new(150, 180),
+                false,
+            );
+            if mode == Mode::Region {
+                drag(&mut picker, (100, 150), (599, 449));
+            }
+            painter.paint(surface.dc, bounds, 1., |p, r| {
+                picker.draw(p, &mut Controls::default(), r, Theme::Dark, false)
+            })?;
+            let preview = surface.frame()?;
+            let outside = preview.crop(Area::new(10, 500, 1, 1))?.rgb();
+            assert!(
+                outside.iter().all(|c| (145..=180).contains(c)),
+                "{mode:?} outside {outside:?}"
+            );
+            assert_eq!(preview.crop(Area::new(120, 420, 1, 1))?.rgb(), [200; 3]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn region_magnifies_the_cursor_pixel_without_tint_or_smoothing() -> Result<()> {
+        let mut frame = Frame::from_bgra(800, 520, vec![200; 800 * 520 * 4])?;
+        let bounds = frame.bounds();
+        let marker = [12, 173, 61, 255];
+        let index = (220 * 800 + 372) * 4;
+        frame.pixels_mut()[index..index + 4].copy_from_slice(&marker);
+        let mut picker = Picker::new(
+            Mode::Region,
+            bounds,
+            frame.clone(),
+            vec![],
+            Point::new(372, 220),
+            false,
+        );
+        picker.display = bounds;
+        picker.dpi = 1.;
+        let p = Painter::new()?;
+        let surface = desktop::Surface::new(800, 520)?;
+        let paint = |picker: &mut Picker| -> Result<Frame> {
+            p.paint(surface.dc, bounds, 1., |p, r| {
+                picker.draw(p, &mut Controls::default(), r, Theme::Dark, false)
+            })?;
+            surface.frame()
+        };
+        let preview = paint(&mut picker)?;
+        let count = |f: &Frame| {
+            f.pixels()
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .filter(|pixel| **pixel == marker)
+                .count()
+        };
+        assert!(
+            count(&preview) >= 16,
+            "Expected a block of the exact source color"
+        );
+        assert_eq!(count(&preview.crop(Area::new(360, 208, 25, 25))?), 0);
+        assert!(picker.begin(Point::new(90, 160), false));
+        assert!(picker.move_to(Point::new(372, 220)));
+        assert!(count(&paint(&mut picker)?) >= 16);
+        picker.end(Point::new(372, 220));
+        assert!(picker.move_to(Point::new(375, 221)));
+        picker.action(Action::SelectAll);
+        assert!(count(&paint(&mut picker)?) >= 16);
+        assert!(picker.export()?.unwrap().image().pixels() == frame.pixels());
+        picker.toggle_lens();
+        assert_eq!(count(&paint(&mut picker)?), 1);
+        picker.toggle_lens();
+        picker.action(Action::Tool(crate::editor::Tool::SafeBlur));
+        assert_eq!(count(&paint(&mut picker)?), 1);
+        drag(&mut picker, (360, 205), (390, 230));
+        picker.action(Action::Select);
+        picker.move_to(Point::new(372, 220));
+        assert_eq!(
+            count(&paint(&mut picker)?),
+            0,
+            "Lens revealed a redacted pixel"
+        );
+        picker.action(Action::Undo);
+        assert!(count(&paint(&mut picker)?) >= 16);
+        Ok(())
+    }
+
+    #[test]
+    fn lens_keeps_corner_pixels_centered_at_fractional_display_scale() -> Result<()> {
+        let mut frame = Frame::from_bgra(960, 720, vec![0; 960 * 720 * 4])?;
+        // At 150% the lens has a 30px gap, 8px padding and 15px cells.
+        // Its footer is below the grid even when the lens flips upwards.
+        let corners = [
+            ((0, 0), (150, 150), 31),
+            ((959, 0), (808, 150), 67),
+            ((0, 719), (150, 535), 121),
+            ((959, 719), (808, 535), 198),
+        ];
+        for ((x, y), _, blue) in corners {
+            frame.pixels_mut()[((y * 960 + x) * 4) as usize] = blue;
+        }
+        let mut picker = Picker::new(
+            Mode::Region,
+            Area::new(-960, -140, 960, 720),
+            frame,
+            vec![],
+            Point::new(-960, -140),
+            false,
+        );
+        picker.action(Action::ToggleToolbar);
+        picker.display = picker.editor.image().bounds();
+        picker.dpi = 1.5;
+        let p = Painter::new()?;
+        let surface = desktop::Surface::new(960, 720)?;
+        for ((x, y), (cx, cy), blue) in corners {
+            picker.move_to(Point::new(x, y));
+            p.paint(surface.dc, picker.display, 1., |p, r| {
+                picker.draw(p, &mut Controls::default(), r, Theme::Light, false)
+            })?;
+            let center = surface.frame()?.crop(Area::new(cx, cy, 1, 1))?;
+            assert_eq!(center.rgb(), [0, 0, blue], "Cursor ({x}, {y})");
+        }
+        Ok(())
+    }
 
     #[test]
     fn window_hit_tests_respect_z_order_and_virtual_desktop_origin() {
