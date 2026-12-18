@@ -24,23 +24,23 @@ Closing the panel leaves just the tray icon and global shortcuts running. A seco
 
 ## Benchmarks
 
-After closing the panel, SimpleScreenshot 0.2.2 used **1.10 MiB of private RAM**, down from 7.36 MiB in 0.2.1. That’s **85% less** while the tray icon and global shortcuts stay active.
+After closing the panel, SimpleScreenshot 0.3.1 used **1.10 MiB of private RAM**, down from 7.64 MiB in 0.2.1. That’s **85.6% less** while the tray icon and global shortcuts stay active.
 
-[![Private RAM on Windows 11. In the tray, v0.2.2 used 1.10 MiB versus 7.36 MiB in v0.2.1. With the panel open, it used 5.18 MiB versus 7.36 MiB.](docs/benchmarks.svg)](docs/benchmarks.svg)
+[![Private RAM on Windows 11. In the tray, v0.3.1 used 1.10 MiB versus 7.64 MiB in v0.2.1. With the panel open, it used 5.26 MiB versus 7.64 MiB.](docs/benchmarks.svg)](docs/benchmarks.svg)
 
 <details>
 <summary>Measurements and test method</summary>
 
-| Memory usage | v0.2.1 | v0.2.2 | Reduction |
+| Memory usage | v0.2.1 | v0.3.1 | Reduction |
 | --- | ---: | ---: | ---: |
-| Private RAM in the tray | 7.36 MiB | 1.10 MiB | 85.0% |
-| Private RAM with the panel open | 7.36 MiB | 5.18 MiB | 29.6% |
-| Private commit in the tray | 12.38 MiB | 1.55 MiB | 87.5% |
-| Total working set in the tray | 27.45 MiB | 10.09 MiB | 63.3% |
+| Private RAM in the tray | 7.64 MiB | 1.10 MiB | 85.6% |
+| Private RAM with the panel open | 7.64 MiB | 5.26 MiB | 31.2% |
+| Private commit in the tray | 14.38 MiB | 1.54 MiB | 89.3% |
+| Total working set in the tray | 27.65 MiB | 9.97 MiB | 63.9% |
 
-These are medians of five launches per version on one Windows 11 x64 PC (build 26300) on 15 December 2026. Both versions were built in release mode with Rust 1.100.1, with a separate instance ID and the same temporary settings and four shortcuts. Runs alternated between versions.
+These are medians of five launches per version on one Windows 11 x64 PC (build 26300) on 18 December 2026. Both versions were built in release mode with Rust 1.100.1, with an isolated instance ID and the same temporary settings. Both used Ctrl + F21 through Ctrl + F24, so the optional Windows-key override was inactive. Runs alternated between versions.
 
-We measured the private working set one second after the panel appeared, counting both processes in 0.2.2. We closed the panel, waited for the UI process to exit in 0.2.2 and took the tray measurements five seconds later. In 0.2.1 the panel stayed in memory. Percentages use unrounded values.
+We measured the private working set one second after the panel appeared, counting both processes in 0.3.1. We closed the panel, waited for the UI process to exit in 0.3.1 and took the tray measurements five seconds later. In 0.2.1 the panel stayed in memory. Percentages use unrounded values.
 
 Private RAM counts physical pages exclusive to the app. The total working set includes shared pages too. Private commit includes allocations that may be outside physical RAM. The rows overlap, so don’t add them together.
 
@@ -73,7 +73,11 @@ Click any set of keys on **Capture**, or open **Shortcuts** and pick a row. Each
 
 Press your preferred combination and choose **Apply**. You can also click Ctrl, Alt, Shift and Win in any combination and use **Choose key**. This is useful for Print Screen, a key intercepted by Windows, or a key your keyboard lacks. **Clear** disables just that mode. **Use default** previews its original binding. **Esc** cancels the change.
 
-Each shortcut uses one key with any combination of the four modifiers, including none. A plain letter will trigger a capture whenever you type that letter in another app. Windows and other programs can reserve combinations. SimpleScreenshot flags unavailable shortcuts and keeps the previous setting if a replacement fails. Global capture keys pause while you record or edit, so the editor can use its local shortcuts.
+To use **Win + Shift + S** for region captures, open **Shortcuts → Region**, press **Win + Shift + S** and choose **Apply**. If Windows opens Snipping Tool while recording, click **Win** and **Shift**, then **Choose key → Letters → S**. The override works from the tray too. Clear or change the binding, or quit SimpleScreenshot, to restore the Windows shortcut.
+
+SimpleScreenshot uses a keyboard hook while recording and for active Windows-key or Print Screen bindings. Only exact matches trigger captures. Some system shortcuts, including **Win + L**, remain reserved. Other bindings use standard Windows hotkey registration. SimpleScreenshot flags unavailable shortcuts and keeps the previous setting if a replacement fails.
+
+Each shortcut uses one key with any combination of the four modifiers, including none. A plain letter will trigger a capture whenever you type that letter in another app. Global capture keys pause while you record or edit, so the editor can use its local shortcuts.
 
 | Default | Mode | Result |
 | --- | --- | --- |

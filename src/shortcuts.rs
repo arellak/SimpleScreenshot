@@ -1,5 +1,5 @@
 //! A Windows global shortcut is one virtual key with zero or more modifiers.
-//! Recording is local to the focused shortcut dialog. No keyboard hook runs.
+//! Recording is local to the focused shortcut dialog.
 use crate::storage::Mode;
 use serde::{Deserialize, Serialize};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -45,6 +45,13 @@ pub fn modifier(vk: VIRTUAL_KEY) -> Option<u32> {
         VK_LWIN | VK_RWIN => MOD_WIN.0,
         _ => return None,
     })
+}
+
+pub fn held_modifiers(down: impl Fn(VIRTUAL_KEY) -> bool) -> u32 {
+    (u32::from(down(VK_CONTROL)) * MOD_CONTROL.0)
+        | (u32::from(down(VK_MENU)) * MOD_ALT.0)
+        | (u32::from(down(VK_SHIFT)) * MOD_SHIFT.0)
+        | (u32::from(down(VK_LWIN) || down(VK_RWIN)) * MOD_WIN.0)
 }
 
 pub fn modifier_names(flags: u32) -> Vec<String> {

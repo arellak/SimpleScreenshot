@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1000" height="372" viewBox="0 0 1000 372"
      role="img" aria-labelledby="title description" font-family="Segoe UI, Arial, sans-serif" fill="#f3f4f8">
   <title id="title">SimpleScreenshot private RAM usage on Windows 11</title>
-  <desc id="description">Median of five launches per version. Idle in the tray, v0.2.2 used 1.10 MiB and v0.2.1 used 7.36 MiB. With the panel open, v0.2.2 used 5.18 MiB across both processes and v0.2.1 used 7.36 MiB.</desc>
+  <desc id="description">Median of five launches per version. Idle in the tray, v0.3.1 used 1.10 MiB and v0.2.1 used 7.64 MiB. With the panel open, v0.3.1 used 5.26 MiB across both processes and v0.2.1 used 7.64 MiB.</desc>
   <rect width="1000" height="372" rx="18" fill="#191a20"/>
   <g transform="translate(36 29)">
     <path d="M0 10V0h10 M24 0h10v10 M34 24v10H24 M10 34H0V24" fill="none" stroke="#f3f4f8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/>
@@ -14,30 +14,30 @@
   <path d="M416 103V323 M552 103V323 M688 103V323 M824 103V323" stroke="#393d49" stroke-dasharray="3 5"/>
   <g transform="translate(0 109)">
     <text x="36" y="31" font-size="25" font-weight="600">In the tray</text>
-    <text x="36" y="61" font-size="21" fill="#ffcf68">85% less</text>
+    <text x="36" y="61" font-size="21" fill="#ffcf68">85.6% less</text>
     <g text-anchor="end" font-size="21">
-      <text x="256" y="22" fill="#ffcf68">v0.2.2</text>
+      <text x="256" y="22" fill="#ffcf68">v0.3.1</text>
       <text x="256" y="70" fill="#c1c6d1">v0.2.1</text>
     </g>
     <rect x="280" width="74.906" height="30" rx="4" fill="#ffcf68"/>
-    <rect x="280" y="48" width="500.438" height="30" rx="4" fill="#939baa"/>
+    <rect x="280" y="48" width="519.297" height="30" rx="4" fill="#939baa"/>
     <g font-size="22" font-weight="600">
       <text x="371" y="23" fill="#ffcf68">1.10 MiB</text>
-      <text x="796" y="71">7.36 MiB</text>
+      <text x="815" y="71">7.64 MiB</text>
     </g>
   </g>
   <g transform="translate(0 232)">
     <text x="36" y="31" font-size="25" font-weight="600">Panel open</text>
-    <text x="36" y="61" font-size="21" fill="#ffcf68">30% less</text>
+    <text x="36" y="61" font-size="21" fill="#ffcf68">31.2% less</text>
     <g text-anchor="end" font-size="21">
-      <text x="256" y="22" fill="#ffcf68">v0.2.2</text>
+      <text x="256" y="22" fill="#ffcf68">v0.3.1</text>
       <text x="256" y="70" fill="#c1c6d1">v0.2.1</text>
     </g>
-    <rect x="280" width="352.484" height="30" rx="4" fill="#ffcf68"/>
-    <rect x="280" y="48" width="500.438" height="30" rx="4" fill="#939baa"/>
+    <rect x="280" width="357.531" height="30" rx="4" fill="#ffcf68"/>
+    <rect x="280" y="48" width="519.297" height="30" rx="4" fill="#939baa"/>
     <g font-size="22" font-weight="600">
-      <text x="648" y="23" fill="#ffcf68">5.18 MiB</text>
-      <text x="796" y="71">7.36 MiB</text>
+      <text x="653" y="23" fill="#ffcf68">5.26 MiB</text>
+      <text x="815" y="71">7.64 MiB</text>
     </g>
   </g>
   <g text-anchor="middle" font-size="18" fill="#b5bbc9">

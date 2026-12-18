@@ -88,7 +88,7 @@ impl App {
         next.0[mode as usize] = value;
         self.hotkeys.set(next);
         if value.is_some() && !self.hotkeys.registered[mode as usize] {
-            self.hotkeys.clear();
+            self.hotkeys.record();
             recording.error = "Windows or another app has reserved this shortcut.".into();
             return Ok(());
         }
@@ -240,7 +240,7 @@ impl App {
                     }
                 }
                 Action::Shortcut(mode) => {
-                    self.hotkeys.clear();
+                    self.hotkeys.record();
                     self.recording = Some(Recording::new(mode));
                     self.controls = Default::default();
                 }

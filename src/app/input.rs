@@ -4,8 +4,8 @@ use crate::{
     frame::Point,
     native::{self, key_down},
     paint::Pos,
-    shell::TRAY_MESSAGE,
-    shortcuts::modifier,
+    shell::{RECORD_SHORTCUT, TRAY_MESSAGE},
+    shortcuts::{held_modifiers, modifier},
     storage::Mode,
     ui::{Action, Page},
 };
@@ -52,6 +52,13 @@ impl App {
                 }
             }
             WM_KILLFOCUS if hwnd == panel => self.cancel_recording(),
+            RECORD_SHORTCUT if hwnd == panel => {
+                if let Some(recording) = &mut self.recording {
+                    self.controls.focus = None;
+                    recording.record(wp.0 as u16, lp.0 as u32);
+                    native::redraw(panel);
+                }
+            }
             WM_KILLFOCUS if hwnd == self.windows.picker => self.cancel(),
             WM_TIMECHANGE if hwnd == panel => native::redraw(panel),
             native::SHOW_PANEL => self.show(),
@@ -265,10 +272,7 @@ impl App {
         } else if (down && !repeated) || (!down && key == VK_SNAPSHOT) {
             // Print Screen can arrive as a lone key-up. Also consult the
             // message queue for modifiers already held when recording began.
-            let flags = (u32::from(key_down(VK_CONTROL)) * MOD_CONTROL.0)
-                | (u32::from(key_down(VK_MENU)) * MOD_ALT.0)
-                | (u32::from(key_down(VK_SHIFT)) * MOD_SHIFT.0)
-                | (u32::from(key_down(VK_LWIN) || key_down(VK_RWIN)) * MOD_WIN.0);
+            let flags = held_modifiers(key_down);
             let mods = flags | r.held();
             if key == VK_ESCAPE && mods == 0 {
                 return self.command(Action::Cancel);

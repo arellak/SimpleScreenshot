@@ -20,6 +20,8 @@ use windows::{
 
 #[cfg(test)]
 mod clipboard_test;
+mod overrides;
+pub use overrides::RECORD_SHORTCUT;
 
 pub const TRAY_MESSAGE: u32 = WM_APP + 1;
 
@@ -310,6 +312,8 @@ pub fn choose_key(owner: HWND, point: Point) -> Result<Option<u16>> {
 
 pub struct Hotkeys {
     owner: HWND,
+    overrides: Option<overrides::Hook>,
+    native: [bool; 4],
     pub registered: [bool; 4],
 }
 
@@ -317,17 +321,33 @@ impl Hotkeys {
     pub fn new(owner: HWND) -> Self {
         Self {
             owner,
+            overrides: None,
+            native: [false; 4],
             registered: [false; 4],
         }
     }
 
+    pub fn record(&mut self) {
+        self.clear();
+        self.overrides = overrides::Hook::install(self.owner, None).ok();
+    }
+
     pub fn set(&mut self, shortcuts: Shortcuts) {
         self.clear();
+        let bindings = Shortcuts(shortcuts.0.map(|s| s.filter(overrides::supported)));
+        if bindings.0.iter().any(Option::is_some) {
+            self.overrides = overrides::Hook::install(self.owner, Some(bindings)).ok();
+        }
         for mode in Mode::ALL {
             let Some(shortcut) = shortcuts.get(mode) else {
                 continue;
             };
-            self.registered[mode as usize] = unsafe {
+            let i = mode as usize;
+            if bindings.get(mode).is_some() && self.overrides.is_some() {
+                self.registered[i] = true;
+                continue;
+            }
+            self.native[i] = unsafe {
                 RegisterHotKey(
                     Some(self.owner),
                     mode.number() as i32,
@@ -336,12 +356,15 @@ impl Hotkeys {
                 )
                 .is_ok()
             };
+            self.registered[i] = self.native[i];
         }
     }
 
     pub fn clear(&mut self) {
+        self.overrides = None;
+        self.registered = [false; 4];
         for mode in Mode::ALL {
-            if std::mem::take(&mut self.registered[mode as usize]) {
+            if std::mem::take(&mut self.native[mode as usize]) {
                 unsafe {
                     let _ = UnregisterHotKey(Some(self.owner), mode.number() as i32);
                 }
